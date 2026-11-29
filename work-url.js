@@ -10,6 +10,15 @@ var DECODE_WORK_ALLOWED_BASES = [
   "http://127.0.0.1:3100",
   "http://localhost:3100",
 ];
+/**
+ * Chrome refuse un motif d'hôte *-d-code-mrc.vercel.app : le joker doit être
+ * l'étiquette entière, suivie d'un point. Ce motif large reste optionnel.
+ * L'extension ne demande ensuite que l'origine enregistrée.
+ */
+var DECODE_WORK_OPTIONAL_PREVIEW_PATTERN = "https://*.vercel.app/*";
+var DECODE_WORK_PREVIEW_HOST_SUFFIX = "-d-code-mrc.vercel.app";
+var DECODE_WORK_PREVIEW_LABEL_SUFFIX = "-d-code-mrc";
+var DECODE_WORK_PREVIEW_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 var DECODE_WORK_SESSION_COOKIE = "decode_work_session";
 var DECODE_WORK_MEET_OFFER_PATH = "/api/v1/os/calls/meet-offer";
 var DECODE_WORK_CLIP_PATH = "/api/v1/import/clip";
@@ -19,7 +28,76 @@ var MEET_LOOKUP_RE = /^\/lookup\/([a-zA-Z0-9_-]+)$/i;
 
 function decodeWorkSiteLabel(base) {
   if (!base || base === DECODE_WORK_DEFAULT_BASE) return "decode-work.fr";
+  try {
+    var preview = new URL(base);
+    if (isPreviewWorkHost(preview.hostname) && preview.origin === base) return preview.hostname;
+  } catch (err) {
+    /* libellé brut */
+  }
   return base;
+}
+
+function isLocalWorkBase(base) {
+  return base === "http://127.0.0.1:3100" || base === "http://localhost:3100";
+}
+
+function isPreviewWorkHost(hostname) {
+  if (typeof hostname !== "string") return false;
+  var host = hostname.toLowerCase();
+  if (!host || host.charAt(host.length - 1) === ".") return false;
+  if (host.slice(-DECODE_WORK_PREVIEW_HOST_SUFFIX.length) !== DECODE_WORK_PREVIEW_HOST_SUFFIX) return false;
+  var parts = host.split(".");
+  if (parts.length !== 3 || parts[1] !== "vercel" || parts[2] !== "app") return false;
+  var label = parts[0];
+  if (!label || label.length > 63) return false;
+  if (label.slice(-DECODE_WORK_PREVIEW_LABEL_SUFFIX.length) !== DECODE_WORK_PREVIEW_LABEL_SUFFIX) return false;
+  var slug = label.slice(0, label.length - DECODE_WORK_PREVIEW_LABEL_SUFFIX.length);
+  if (!slug || slug.length > 52) return false;
+  return DECODE_WORK_PREVIEW_SLUG_RE.test(slug);
+}
+
+function isPreviewWorkBase(base) {
+  if (typeof base !== "string") return false;
+  var url;
+  try {
+    url = new URL(base);
+  } catch (err) {
+    return false;
+  }
+  return url.origin === base && url.protocol === "https:" && url.port === "" && isPreviewWorkHost(url.hostname);
+}
+
+function isPreviewWorkUrl(url) {
+  return Boolean(url) && url.protocol === "https:" && url.port === "" && isPreviewWorkHost(url.hostname);
+}
+
+function previewPermissionPattern(base) {
+  if (!isPreviewWorkBase(base)) return null;
+  return base + "/*";
+}
+
+function permissionPatternBase(pattern) {
+  if (typeof pattern !== "string") return null;
+  if (pattern.slice(-2) === "/*") return pattern.slice(0, -2);
+  if (pattern.slice(-1) === "/") return pattern.slice(0, -1);
+  return null;
+}
+
+function isVercelHostPermission(pattern) {
+  var base = permissionPatternBase(pattern);
+  if (!base) return false;
+  try {
+    var host = new URL(base).hostname;
+    var suffix = ".vercel.app";
+    return host === "vercel.app" || (host.length > suffix.length && host.slice(-suffix.length) === suffix);
+  } catch (err) {
+    return false;
+  }
+}
+
+function previewBaseFromPermission(pattern) {
+  var base = permissionPatternBase(pattern);
+  return isPreviewWorkBase(base) ? base : null;
 }
 
 function parseWorkBase(input) {
@@ -38,10 +116,10 @@ function parseWorkBase(input) {
   if (url.pathname !== "/" && url.pathname !== "") {
     return { ok: false, base: DECODE_WORK_DEFAULT_BASE };
   }
-  if (DECODE_WORK_ALLOWED_BASES.indexOf(url.origin) === -1) {
-    return { ok: false, base: DECODE_WORK_DEFAULT_BASE };
+  if (DECODE_WORK_ALLOWED_BASES.indexOf(url.origin) !== -1 || isPreviewWorkUrl(url)) {
+    return { ok: true, base: url.origin };
   }
-  return { ok: true, base: url.origin };
+  return { ok: false, base: DECODE_WORK_DEFAULT_BASE };
 }
 
 function resolveWorkBase(stored) {
@@ -50,9 +128,10 @@ function resolveWorkBase(stored) {
 }
 
 /**
- * Première lecture après la 0.2.0 : l'ancienne base par défaut était localhost.
- * Sans version enregistrée, on repart sur la prod. Une surcharge valide déjà
- * versionnée est conservée.
+ * Version 2 depuis la 0.2.1 : sans version enregistrée, on repart sur la prod
+ * (l'ancienne base par défaut était localhost). Une surcharge valide déjà
+ * versionnée est conservée, y compris une preview. La 0.2.2 ne change pas
+ * ce numéro.
  */
 function resolveStoredWorkBase(storedBase, storedVersion) {
   if (storedVersion !== DECODE_WORK_BASE_PREF_VERSION) {
@@ -111,13 +190,28 @@ function workFailureMessage(kind, base) {
     return "Cette action n'est pas encore disponible sur " + site + ". R\u00e9essayez plus tard.";
   }
   if (kind === "network") {
-    if (base && base !== DECODE_WORK_DEFAULT_BASE) {
+    if (isLocalWorkBase(base)) {
       return "Impossible de joindre " + site + ". V\u00e9rifiez que le serveur local tourne, puis r\u00e9essayez.";
+    }
+    if (isPreviewWorkBase(base)) {
+      return "Impossible de joindre " + site + ". V\u00e9rifiez votre connexion, puis r\u00e9essayez.";
     }
     return "Impossible de joindre decode-work. V\u00e9rifiez votre connexion, puis r\u00e9essayez.";
   }
   if (kind === "invalid-base") {
-    return "Adresse non reconnue. Utilisez https://decode-work.fr, ou http://127.0.0.1:3100 pour le dev local.";
+    return "Adresse non reconnue. Formats accept\u00e9s : https://decode-work.fr, http://127.0.0.1:3100, http://localhost:3100, ou une preview https://\u2026-d-code-mrc.vercel.app.";
+  }
+  if (kind === "preview-permission") {
+    return "Autorisez l'acc\u00e8s \u00e0 cette preview dans le popup. Sans cela, la session ne part pas avec la demande.";
+  }
+  if (kind === "preview-save") {
+    return "Cliquez sur Enregistrer l'adresse pour autoriser cette preview.";
+  }
+  if (kind === "base-saved") {
+    if (isPreviewWorkBase(base)) {
+      return "Adresse enregistr\u00e9e. Rechargez l'extension (chrome://extensions, Recharger), puis recharger l'onglet Meet.";
+    }
+    return "Adresse enregistr\u00e9e.";
   }
   if (kind === "extension") {
     return "L'extension ne r\u00e9pond pas. Rechargez la page Meet, puis r\u00e9essayez.";
@@ -153,9 +247,15 @@ var decodeWorkUrl = {
   DEFAULT_WORK_BASE: DECODE_WORK_DEFAULT_BASE,
   BASE_PREF_VERSION: DECODE_WORK_BASE_PREF_VERSION,
   ALLOWED_WORK_BASES: DECODE_WORK_ALLOWED_BASES,
+  OPTIONAL_PREVIEW_HOST_PATTERN: DECODE_WORK_OPTIONAL_PREVIEW_PATTERN,
   SESSION_COOKIE: DECODE_WORK_SESSION_COOKIE,
   MEET_OFFER_PATH: DECODE_WORK_MEET_OFFER_PATH,
   CLIP_PATH: DECODE_WORK_CLIP_PATH,
+  isLocalWorkBase: isLocalWorkBase,
+  isPreviewWorkBase: isPreviewWorkBase,
+  previewPermissionPattern: previewPermissionPattern,
+  previewBaseFromPermission: previewBaseFromPermission,
+  isVercelHostPermission: isVercelHostPermission,
   parseWorkBase: parseWorkBase,
   resolveWorkBase: resolveWorkBase,
   resolveStoredWorkBase: resolveStoredWorkBase,

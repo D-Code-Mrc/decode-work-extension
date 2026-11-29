@@ -1,7 +1,11 @@
 /**
  * Les POST partent d'ici, pas du content script.
  * meet.google.com est un autre site : le cookie decode_work_session (SameSite=Lax)
- * n'est joint que si la requête vient de l'extension, avec host_permissions.
+ * n'est joint que si la requête vient de l'extension et que l'hôte est autorisé.
+ * Prod et localhost sont dans host_permissions. Une preview
+ * https://<slug>-d-code-mrc.vercel.app est demandée à l'enregistrement
+ * (optional_host_permissions, origine précise). credentials: "include"
+ * envoie alors le cookie de cette origine.
  */
 importScripts("work-url.js");
 
@@ -30,6 +34,53 @@ async function readStoredBase() {
     });
   }
   return resolved.base;
+}
+
+async function ensurePreviewAccess(base) {
+  var pattern = decodeWorkUrl.previewPermissionPattern(base);
+  if (!pattern) return { ok: true };
+  var candidates = [pattern, base + "/"];
+  for (var i = 0; i < candidates.length; i++) {
+    try {
+      var has = await chrome.permissions.contains({ origins: [candidates[i]] });
+      if (has === true) return { ok: true };
+    } catch (err) {
+      /* motif suivant */
+    }
+  }
+  return {
+    ok: false,
+    kind: "preview-permission",
+    message: decodeWorkUrl.workFailureMessage("preview-permission"),
+  };
+}
+
+async function dropOtherVercelHosts(keepBase) {
+  var keep = decodeWorkUrl.previewPermissionPattern(keepBase);
+  try {
+    var all = await chrome.permissions.getAll();
+    var origins = all && all.origins ? all.origins : [];
+    var drop = [];
+    for (var i = 0; i < origins.length; i++) {
+      if (!decodeWorkUrl.isVercelHostPermission(origins[i])) continue;
+      if (keep && decodeWorkUrl.previewBaseFromPermission(origins[i]) === keepBase) continue;
+      drop.push(origins[i]);
+    }
+    if (drop.length) await chrome.permissions.remove({ origins: drop });
+  } catch (err) {
+    /* l'ancienne preview peut rester autorisée jusqu'au prochain enregistrement */
+  }
+}
+
+async function storeBase(base) {
+  var access = await ensurePreviewAccess(base);
+  if (!access.ok) return access;
+  await chrome.storage.local.set({
+    decodeWorkBaseUrl: base,
+    decodeWorkBasePrefVersion: decodeWorkUrl.BASE_PREF_VERSION,
+  });
+  await dropOtherVercelHosts(base);
+  return { ok: true, base: base };
 }
 
 async function hasSessionCookie(base) {
@@ -82,6 +133,8 @@ function serverMessageOf(data) {
 }
 
 async function postJson(base, path, body) {
+  var access = await ensurePreviewAccess(base);
+  if (!access.ok) return access;
   var hasSession = await hasSessionCookie(base);
   var res;
   try {
@@ -141,11 +194,7 @@ async function handleMessage(message, sender) {
     if (!parsed.ok) {
       return { ok: false, kind: "invalid-base", message: decodeWorkUrl.workFailureMessage("invalid-base") };
     }
-    await chrome.storage.local.set({
-      decodeWorkBaseUrl: parsed.base,
-      decodeWorkBasePrefVersion: decodeWorkUrl.BASE_PREF_VERSION,
-    });
-    return { ok: true, base: parsed.base };
+    return storeBase(parsed.base);
   }
 
   if (message.type !== "decode-work-post") {
@@ -161,11 +210,9 @@ async function handleMessage(message, sender) {
     if (!explicit.ok) {
       return { ok: false, kind: "invalid-base", message: decodeWorkUrl.workFailureMessage("invalid-base") };
     }
-    base = explicit.base;
-    await chrome.storage.local.set({
-      decodeWorkBaseUrl: base,
-      decodeWorkBasePrefVersion: decodeWorkUrl.BASE_PREF_VERSION,
-    });
+    var storedExplicit = await storeBase(explicit.base);
+    if (!storedExplicit.ok) return storedExplicit;
+    base = storedExplicit.base;
   } else {
     base = await readStoredBase();
   }

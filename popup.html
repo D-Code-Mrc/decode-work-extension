@@ -49,7 +49,7 @@
   </head>
   <body>
     <h1 style="font-size: 16px; margin: 0">Capture decode-work</h1>
-    <p class="hint">Connectez-vous à decode-work.fr dans ce Chrome avant d'envoyer.</p>
+    <p class="hint">Connectez-vous à cette adresse dans ce Chrome avant d'envoyer.</p>
     <label>
       Adresse
       <input
@@ -63,6 +63,11 @@
     </label>
     <p class="hint" id="baseHint">
       Par défaut : https://decode-work.fr. Dev local : http://127.0.0.1:3100 ou http://localhost:3100.
+      Preview : https://…-d-code-mrc.vercel.app, origine seule.
+    </p>
+    <button id="saveBase" data-testid="clip-save-base" type="button" disabled>Enregistrer l'adresse</button>
+    <p class="hint" id="reloadHint">
+      Après un changement d'adresse : chrome://extensions, Recharger, puis recharger l'onglet Meet.
     </p>
     <label>Titre <input id="title" data-testid="clip-title" /></label>
     <label>URL <input id="url" data-testid="clip-url" readonly /></label>

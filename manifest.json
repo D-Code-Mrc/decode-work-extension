@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "decode-work Clipper",
   "description": "Capture web + pastille Notes Yamada sur Google Meet.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "permissions": ["activeTab", "scripting", "storage", "cookies"],
   "host_permissions": [
     "https://decode-work.fr/*",
@@ -10,6 +10,7 @@
     "http://localhost:3100/*",
     "https://meet.google.com/*"
   ],
+  "optional_host_permissions": ["https://*.vercel.app/*"],
   "action": {
     "default_title": "Capturer dans decode-work",
     "default_popup": "popup.html"
