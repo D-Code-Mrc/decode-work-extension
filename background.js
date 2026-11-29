@@ -1,0 +1,207 @@
+/**
+ * Les POST partent d'ici, pas du content script.
+ * meet.google.com est un autre site : le cookie decode_work_session (SameSite=Lax)
+ * n'est joint que si la requête vient de l'extension, avec host_permissions.
+ */
+importScripts("work-url.js");
+
+var BASE_KEY = "decodeWorkBaseUrl";
+var BASE_VERSION_KEY = "decodeWorkBasePrefVersion";
+
+function fromExtensionPage(sender) {
+  return (
+    typeof sender.url === "string" &&
+    sender.url.indexOf("chrome-extension://" + chrome.runtime.id + "/") === 0
+  );
+}
+
+function fromMeet(sender) {
+  var url = (sender.tab && sender.tab.url) || sender.url || "";
+  return url.indexOf("https://meet.google.com/") === 0;
+}
+
+async function readStoredBase() {
+  var data = await chrome.storage.local.get([BASE_KEY, BASE_VERSION_KEY]);
+  var resolved = decodeWorkUrl.resolveStoredWorkBase(data[BASE_KEY], data[BASE_VERSION_KEY]);
+  if (resolved.persist) {
+    await chrome.storage.local.set({
+      decodeWorkBaseUrl: resolved.base,
+      decodeWorkBasePrefVersion: decodeWorkUrl.BASE_PREF_VERSION,
+    });
+  }
+  return resolved.base;
+}
+
+async function hasSessionCookie(base) {
+  try {
+    var cookie = await chrome.cookies.get({
+      url: base + "/",
+      name: decodeWorkUrl.SESSION_COOKIE,
+    });
+    return Boolean(cookie);
+  } catch (err) {
+    return null;
+  }
+}
+
+function clipBody(raw) {
+  function cut(value, max) {
+    return typeof value === "string" ? value.slice(0, max) : "";
+  }
+  var source = raw || {};
+  return {
+    url: cut(source.url, 2000),
+    title: cut(source.title, 500),
+    selection: cut(source.selection, 8000),
+    note: cut(source.note, 2000),
+  };
+}
+
+async function readResponse(res) {
+  var text = "";
+  try {
+    text = await res.text();
+  } catch (err) {
+    return { data: null, notJson: true };
+  }
+  if (!text) return { data: null, notJson: false };
+  try {
+    var data = JSON.parse(text);
+    if (!data || typeof data !== "object") return { data: null, notJson: true };
+    return { data: data, notJson: false };
+  } catch (err) {
+    return { data: null, notJson: true };
+  }
+}
+
+function serverMessageOf(data) {
+  if (!data) return "";
+  if (typeof data.message === "string") return data.message;
+  if (typeof data.error === "string") return data.error;
+  return "";
+}
+
+async function postJson(base, path, body) {
+  var hasSession = await hasSessionCookie(base);
+  var res;
+  try {
+    res = await fetch(base + path, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    var offline = decodeWorkUrl.classifyWorkResponse({ network: true, base: base });
+    return { ok: false, status: null, data: null, kind: offline.kind, message: offline.message };
+  }
+  var parsed = await readResponse(res);
+  var failure = decodeWorkUrl.classifyWorkResponse({
+    status: res.status,
+    hasSession: hasSession,
+    notJson: parsed.notJson,
+    serverMessage: serverMessageOf(parsed.data),
+    base: base,
+  });
+  if (!res.ok || parsed.notJson || !parsed.data || parsed.data.ok !== true) {
+    if (failure.kind === "ok") {
+      failure = decodeWorkUrl.classifyWorkResponse({
+        status: res.status >= 400 ? res.status : 400,
+        hasSession: hasSession,
+        serverMessage: serverMessageOf(parsed.data),
+        base: base,
+      });
+    }
+    return {
+      ok: false,
+      status: res.status,
+      data: parsed.data,
+      kind: failure.kind,
+      message: failure.message,
+    };
+  }
+  return { ok: true, status: res.status, data: parsed.data, kind: "ok", message: "" };
+}
+
+async function handleMessage(message, sender) {
+  if (!message || sender.id !== chrome.runtime.id) {
+    return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
+  }
+
+  if (message.type === "decode-work-get-base") {
+    var current = await readStoredBase();
+    return { ok: true, base: current };
+  }
+
+  if (message.type === "decode-work-set-base") {
+    if (!fromExtensionPage(sender)) {
+      return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
+    }
+    var parsed = decodeWorkUrl.parseWorkBase(message.base);
+    if (!parsed.ok) {
+      return { ok: false, kind: "invalid-base", message: decodeWorkUrl.workFailureMessage("invalid-base") };
+    }
+    await chrome.storage.local.set({
+      decodeWorkBaseUrl: parsed.base,
+      decodeWorkBasePrefVersion: decodeWorkUrl.BASE_PREF_VERSION,
+    });
+    return { ok: true, base: parsed.base };
+  }
+
+  if (message.type !== "decode-work-post") {
+    return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
+  }
+
+  var base;
+  if (typeof message.base === "string" && message.base.trim()) {
+    if (!fromExtensionPage(sender)) {
+      return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
+    }
+    var explicit = decodeWorkUrl.parseWorkBase(message.base);
+    if (!explicit.ok) {
+      return { ok: false, kind: "invalid-base", message: decodeWorkUrl.workFailureMessage("invalid-base") };
+    }
+    base = explicit.base;
+    await chrome.storage.local.set({
+      decodeWorkBaseUrl: base,
+      decodeWorkBasePrefVersion: decodeWorkUrl.BASE_PREF_VERSION,
+    });
+  } else {
+    base = await readStoredBase();
+  }
+
+  if (message.path === decodeWorkUrl.MEET_OFFER_PATH) {
+    if (!fromMeet(sender)) {
+      return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
+    }
+    var offer = decodeWorkUrl.meetOfferBody(message.meetUri, message.dismiss);
+    if (!offer) {
+      return { ok: false, kind: "server", message: "Cette page n'est pas un lien Google Meet utilisable." };
+    }
+    return postJson(base, decodeWorkUrl.MEET_OFFER_PATH, offer);
+  }
+
+  if (message.path === decodeWorkUrl.CLIP_PATH) {
+    if (!fromExtensionPage(sender)) {
+      return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
+    }
+    return postJson(base, decodeWorkUrl.CLIP_PATH, clipBody(message.body));
+  }
+
+  return { ok: false, kind: "not-found", message: decodeWorkUrl.workFailureMessage("not-found", base) };
+}
+
+chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
+  handleMessage(message, sender)
+    .then(sendResponse)
+    .catch(function () {
+      sendResponse({
+        ok: false,
+        status: null,
+        data: null,
+        kind: "network",
+        message: decodeWorkUrl.workFailureMessage("network"),
+      });
+    });
+  return true;
+});

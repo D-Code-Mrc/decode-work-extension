@@ -1,51 +1,97 @@
 async function loadTabContext() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id) return;
+  var tabQuery = await chrome.tabs.query({ active: true, currentWindow: true });
+  var tab = tabQuery[0];
+  if (!tab || !tab.id) return;
   document.getElementById("url").value = tab.url || "";
   document.getElementById("title").value = tab.title || "Capture web";
   try {
-    const [{ result }] = await chrome.scripting.executeScript({
+    var injected = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: () => window.getSelection()?.toString() || "",
+      func: function () {
+        var selection = window.getSelection();
+        return selection ? selection.toString() : "";
+      },
     });
+    var result = injected[0] && injected[0].result;
     if (result) document.getElementById("selection").value = result;
-  } catch {
-    /* restricted pages */
+  } catch (err) {
+    /* pages restreintes */
   }
 }
 
-async function sendClip() {
-  const status = document.getElementById("status");
-  status.textContent = "Envoi…";
-  const base = document.getElementById("baseUrl").value.replace(/\/$/, "");
+async function loadBase() {
+  var input = document.getElementById("baseUrl");
   try {
-    void chrome.storage.local.set({ decodeWorkBaseUrl: base });
-  } catch {
-    /* ignore */
+    var result = await chrome.runtime.sendMessage({ type: "decode-work-get-base" });
+    if (result && result.ok && typeof result.base === "string") {
+      input.value = result.base;
+      return;
+    }
+  } catch (err) {
+    /* base par défaut déjà dans le champ */
   }
-  const payload = {
+  input.value = decodeWorkUrl.DEFAULT_WORK_BASE;
+}
+
+async function sendClip() {
+  var status = document.getElementById("status");
+  var send = document.getElementById("send");
+  var parsed = decodeWorkUrl.parseWorkBase(document.getElementById("baseUrl").value);
+  if (!parsed.ok) {
+    status.textContent = decodeWorkUrl.workFailureMessage("invalid-base");
+    return;
+  }
+  document.getElementById("baseUrl").value = parsed.base;
+  status.textContent = "Envoi\u2026";
+  send.disabled = true;
+  var payload = {
     url: document.getElementById("url").value,
     title: document.getElementById("title").value,
     selection: document.getElementById("selection").value,
     note: document.getElementById("note").value,
   };
   try {
-    const res = await fetch(`${base}/api/v1/import/clip`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(payload),
+    var result = await chrome.runtime.sendMessage({
+      type: "decode-work-post",
+      path: decodeWorkUrl.CLIP_PATH,
+      base: parsed.base,
+      body: payload,
     });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      status.textContent = data.message || data.error || `Erreur ${res.status}`;
+    if (!result || !result.ok) {
+      status.textContent = (result && result.message) || decodeWorkUrl.workFailureMessage("network", parsed.base);
       return;
     }
-    status.textContent = `Page créée : ${data.page_url}`;
-  } catch (e) {
-    status.textContent = e instanceof Error ? e.message : "Échec réseau";
+    var pageUrl = result.data && typeof result.data.page_url === "string" ? result.data.page_url : "";
+    status.textContent = pageUrl ? "Page cr\u00e9\u00e9e : " + pageUrl : "Page cr\u00e9\u00e9e.";
+  } catch (err) {
+    status.textContent = decodeWorkUrl.workFailureMessage("extension");
+  } finally {
+    send.disabled = false;
   }
 }
 
-document.getElementById("send").addEventListener("click", sendClip);
-loadTabContext();
+document.getElementById("send").addEventListener("click", function () {
+  void sendClip();
+});
+
+document.getElementById("baseUrl").addEventListener("change", function () {
+  var input = document.getElementById("baseUrl");
+  var status = document.getElementById("status");
+  var parsed = decodeWorkUrl.parseWorkBase(input.value);
+  if (!parsed.ok) {
+    status.textContent = decodeWorkUrl.workFailureMessage("invalid-base");
+    return;
+  }
+  input.value = parsed.base;
+  chrome.runtime.sendMessage({ type: "decode-work-set-base", base: parsed.base }).catch(function () {
+    status.textContent = decodeWorkUrl.workFailureMessage("extension");
+  });
+});
+
+async function init() {
+  await Promise.all([loadTabContext(), loadBase()]);
+  document.getElementById("baseUrl").disabled = false;
+  document.getElementById("send").disabled = false;
+}
+
+void init();
