@@ -1,6 +1,6 @@
 # decode-work Chrome extension
 
-Extension Chrome (Manifest V3, v0.2.2) pour [decode-work.fr](https://decode-work.fr) :
+Extension Chrome (Manifest V3, v0.3.0) pour [decode-work.fr](https://decode-work.fr) :
 
 1. **Clipper** : envoyer l'onglet courant vers decode-work
 2. **Pastille Meet** : sur Google Meet, signaler le Meet à Yamada
@@ -44,7 +44,7 @@ Origine seule : pas de chemin, de query, d'identifiant, ni de hash. Un autre hô
 
 Chrome ne peut pas exprimer le motif `*-d-code-mrc.vercel.app` : le joker d'hôte doit être une étiquette entière, suivie d'un point. Le manifeste déclare donc `https://*.vercel.app/*` dans `optional_host_permissions` seulement. Cet accès n'est pas accordé au chargement. Quand vous cliquez **Enregistrer l'adresse** (ou Entrée dans le champ), le popup appelle `chrome.permissions.request` pour `https://<cette-preview>/*` et rien d'autre. Acceptez la demande. Le service worker envoie ensuite le POST avec `credentials: include` : le cookie `decode_work_session` de cette preview part avec la requête. Quitter le champ ne suffit pas pour une preview qui n'est pas encore autorisée, parce que `permissions.request` exige un clic ou Entrée.
 
-L'adresse est enregistrée dans `chrome.storage.local`. Au premier lancement de la 0.2.1, une ancienne valeur localhost (défaut de la 0.2.0) est remplacée par la prod. La 0.2.2 garde cette règle : une surcharge déjà validée (local ou preview) reste en place.
+L'adresse est enregistrée dans `chrome.storage.local`. Au premier lancement de la 0.2.1, une ancienne valeur localhost (défaut de la 0.2.0) est remplacée par la prod. La 0.3.0 garde cette règle : une surcharge déjà validée (local ou preview) reste en place.
 
 Si le popup se ferme pendant la demande Chrome, rouvrez-le et cliquez encore sur **Enregistrer l'adresse**. L'accès déjà accepté reste, et l'adresse s'enregistre.
 
@@ -60,7 +60,7 @@ Sur une conférence (`meet.google.com/xxx-xxxx-xxx` ou `/lookup/…`) :
 - **×** : même appel avec `dismiss: true` (ne plus proposer ce Meet)
 - **Fermer** : cache la pastille pour cet onglet, jusqu'au rechargement de la page
 
-L'extension ne clique pas sur les boutons Meet (sous-titres, Take notes). Lancez la transcription dans Meet vous-même.
+Après un consentement visible, l'extension active les sous-titres Meet (Activer les sous-titres / Turn on captions) s'ils ne le sont pas déjà, puis lit la région Sous-titres.
 
 Messages possibles sur la pastille :
 

@@ -212,7 +212,7 @@ test("le manifeste garde prod et localhost, sans accorder tout vercel.app", () =
   const background = fs.readFileSync(path.join(root, "background.js"), "utf8");
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
 
-  assert.equal(manifest.version, "0.2.2");
+  assert.equal(manifest.version, "0.3.0");
   assert.equal(pkg.version, manifest.version);
   assert.deepEqual(manifest.optional_host_permissions, [url.OPTIONAL_PREVIEW_HOST_PATTERN]);
   assert.equal(manifest.host_permissions.includes("https://*.vercel.app/*"), false);
@@ -231,7 +231,7 @@ test("le manifeste garde prod et localhost, sans accorder tout vercel.app", () =
   assert.match(readme, /chrome:\/\/extensions/);
   assert.match(readme, /Recharger/);
   assert.match(readme, /recharger l'onglet Meet/);
-  assert.match(readme, /0\.2\.2/);
+  assert.match(readme, /0\.3\.0/);
   assert.equal(readme.includes("\u2014"), false);
   [popup, popupJs, background, readme].forEach((text) => {
     assert.equal(text.includes("\u2014"), false);

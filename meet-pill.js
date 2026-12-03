@@ -63,7 +63,7 @@
     title.textContent = "Notes Yamada";
     title.style.fontWeight = "600";
     var sub = document.createElement("div");
-    sub.textContent = "Allume les sous-titres Meet et envoie les lignes \u00e0 Yamada.";
+    sub.textContent = "Les sous-titres de cet appel partent vers le call.";
     sub.style.cssText = "font-size:12px;opacity:0.8;margin-top:2px";
     sub.setAttribute("data-testid", "meet-transcript-pill-status");
     sub.setAttribute("aria-live", "polite");
@@ -122,20 +122,37 @@
     dot.style.cssText =
       "width:8px;height:8px;border-radius:999px;background:#e07070;display:none;flex:none";
 
+    var crLink = document.createElement("a");
+    crLink.hidden = true;
+    crLink.setAttribute("data-testid", "meet-transcript-pill-cr");
+    crLink.style.cssText = "color:#fff;font:inherit;font-size:13px";
+
     function paintCapture(status) {
       var state = status && status.meetingState ? status.meetingState : "";
       root.setAttribute("data-meeting-state", state);
       var terminal = decodeMeetCaptions.pillMeetingLabel(state);
       if (terminal) {
-        sub.textContent = terminal.text;
         var showDot = terminal.dot === "done";
         dot.hidden = !showDot;
         dot.style.display = showDot ? "block" : "none";
-        if (showDot) cta.textContent = "Terminé";
         pauseBtn.hidden = true;
         stopBtn.hidden = true;
+        if (showDot && status && status.callId && status.workBase) {
+          crLink.href = String(status.workBase).replace(/\/$/, "") + "/calls/" + encodeURIComponent(status.callId);
+          crLink.textContent = "Terminé, ouvrir le CR";
+          crLink.hidden = false;
+          sub.textContent = "";
+          cta.hidden = true;
+        } else {
+          crLink.hidden = true;
+          cta.hidden = false;
+          sub.textContent = terminal.text;
+          if (showDot) cta.textContent = "Terminé";
+        }
         return;
       }
+      crLink.hidden = true;
+      cta.hidden = false;
       dot.hidden = true;
       dot.style.display = "none";
       var label = decodeMeetCaptions.pillCaptureLabel(status);
@@ -242,6 +259,7 @@
     root.appendChild(mark);
     root.appendChild(copy);
     root.appendChild(cta);
+    root.appendChild(crLink);
     root.appendChild(pauseBtn);
     root.appendChild(stopBtn);
     root.appendChild(dismiss);
@@ -250,6 +268,10 @@
   }
 
   function sync() {
+    if (!decodeMeetCaptions.isInsideMeetCall(document)) {
+      removePill();
+      return;
+    }
     var meetUri = decodeWorkUrl.normalizeMeetUri(location.href);
     var existing = document.getElementById(ROOT_ID);
     if (!meetUri || hiddenUris.has(meetUri)) {

@@ -15,6 +15,7 @@
       ended: queue.ended,
       meetingState: active ? active.meetingState : null,
       callId: active ? active.callId : null,
+      workBase: active ? active.workBase : null,
     };
   }
 
@@ -36,7 +37,7 @@
     if (!root) return;
     active.root = root;
     var visible = core.readVisibleCaptions(root);
-    var queue = core.acceptVisibleCaptions(active.queue, visible, new Date().toISOString());
+    var queue = core.acceptVisibleCaptions(active.queue, visible, new Date().toISOString(), undefined, Date.now());
     active.queue = queue;
     send({
       type: "decode-meet-sync",
@@ -92,7 +93,14 @@
       onStatus: opts.onStatus,
     };
     watchRoot();
+    send({ type: "decode-work-get-base" }).then(function (result) {
+      if (active && result && result.base) active.workBase = result.base;
+    });
     active.timer = setInterval(function () {
+      if (active && !active.ended && !core.meetCodeInUrl(location.href)) {
+        void stop("url");
+        return;
+      }
       if (!active || active.ended) return;
       if (!active.root) watchRoot();
       else publishVisible();
@@ -149,6 +157,18 @@
     setPaused: setPaused,
     stop: stop,
   };
+
+  document.addEventListener(
+    "click",
+    function (event) {
+      if (!active || active.ended) return;
+      var node = event.target && event.target.closest ? event.target.closest("button") : null;
+      if (!node) return;
+      var label = node.getAttribute("aria-label") || "";
+      if (/^quitter|^leave call|^leave the call/i.test(label)) void stop("leave");
+    },
+    true,
+  );
 
   window.addEventListener("pagehide", function () {
     if (!active || active.ended) return;

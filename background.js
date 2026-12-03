@@ -186,6 +186,10 @@ async function syncMeetQueue(callId, rawQueue, ending) {
   var key = decodeMeetCaptions.storageKeyForCall(callId);
   var syncedAt = new Date().toISOString();
   var pending = queue.unsent.slice();
+  if (queue.retryAt && Date.now() < queue.retryAt) {
+    decodeMeetCaptions.markChunkOffline(queue);
+    pending = [];
+  }
   for (var i = 0; i < pending.length; i++) {
     var chunk = pending[i];
     var posted = await postJson(base, decodeMeetCaptions.chunkRequestPath(callId), {
@@ -194,9 +198,20 @@ async function syncMeetQueue(callId, rawQueue, ending) {
       lines: chunk.lines,
     });
     if (!posted.ok) {
+      var closed = posted.status === 409 && String(posted.message || "").indexOf("Capture fermée") >= 0;
+      if (closed) {
+        queue.ended = true;
+        queue.unsent = [];
+        queue.offline = false;
+        break;
+      }
+      queue.attempt = (queue.attempt || 0) + 1;
+      queue.retryAt = Date.now() + decodeMeetCaptions.nextBackoffMs(queue.attempt);
       decodeMeetCaptions.markChunkOffline(queue);
       break;
     }
+    queue.attempt = 0;
+    queue.retryAt = 0;
     takeState(posted.data);
     decodeMeetCaptions.markChunkPosted(queue, chunk.seq, syncedAt);
   }
@@ -291,6 +306,12 @@ async function handleMessage(message, sender) {
     if (!fromMeet(sender)) {
       return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
     }
+    if (sender.tab && sender.tab.id != null && message.callId) {
+      var tabKey = "decodeMeetTab:" + sender.tab.id;
+      var tabMeta = {};
+      tabMeta[tabKey] = { callId: message.callId };
+      await chrome.storage.local.set(tabMeta);
+    }
     return syncMeetQueue(message.callId, message.queue, message.type === "decode-meet-end");
   }
 
@@ -349,3 +370,19 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     });
   return true;
 });
+
+if (typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.onRemoved) {
+  chrome.tabs.onRemoved.addListener(function (tabId) {
+    var tabKey = "decodeMeetTab:" + tabId;
+    chrome.storage.local.get(tabKey).then(function (stored) {
+      var meta = stored && stored[tabKey];
+      if (!meta || !meta.callId) return null;
+      var queueKey = decodeMeetCaptions.storageKeyForCall(meta.callId);
+      return chrome.storage.local.get(queueKey).then(function (all) {
+        return syncMeetQueue(meta.callId, all[queueKey], true).then(function () {
+          return chrome.storage.local.remove(tabKey);
+        });
+      });
+    });
+  });
+}
