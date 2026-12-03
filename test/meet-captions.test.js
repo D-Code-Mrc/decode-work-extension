@@ -126,6 +126,10 @@ test("la fin vide le reste et ne part que sur quitter, onglet ou stop", () => {
   assert.match(background, /decode-meet-end/);
   assert.match(background, /captureStopBody/);
   assert.match(background, /decode-meet-heartbeat/);
+  assert.match(background, /decode-meet-state/);
+  assert.deepEqual(core.pillMeetingLabel("cr_ready"), { dot: "done", text: "Terminé, ouvrir le CR" });
+  assert.equal(core.pillMeetingLabel("capturing"), null);
+  assert.equal(core.pillMeetingLabel("failed").text, "Capture interrompue");
 });
 
 test("le consentement est requis pour allumer les sous-titres", () => {

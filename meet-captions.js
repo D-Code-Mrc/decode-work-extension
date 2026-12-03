@@ -13,6 +13,8 @@
       offline: queue.offline,
       paused: queue.paused,
       ended: queue.ended,
+      meetingState: active ? active.meetingState : null,
+      callId: active ? active.callId : null,
     };
   }
 
@@ -42,6 +44,7 @@
       queue: core.queueForStorage(queue),
     }).then(function (result) {
       if (!active) return;
+      if (result && result.meetingState) active.meetingState = result.meetingState;
       if (result && result.queue) {
         var remote = core.queueFromStorage(result.queue);
         active.queue.unsent = remote.unsent;
@@ -76,6 +79,7 @@
     if (active && active.observer) active.observer.disconnect();
     if (active && active.timer) clearInterval(active.timer);
     if (active && active.heartbeat) clearInterval(active.heartbeat);
+    if (active && active.stateTimer) clearInterval(active.stateTimer);
     var captions = core.armCaptions(document, true);
     active = {
       callId: String(opts.callId),
@@ -93,6 +97,14 @@
       if (!active.root) watchRoot();
       else publishVisible();
     }, 2000);
+    active.stateTimer = setInterval(function () {
+      if (!active || active.ended) return;
+      send({ type: "decode-meet-state", callId: active.callId }).then(function (result) {
+        if (!active || !result || !result.meetingState) return;
+        active.meetingState = result.meetingState;
+        emitStatus(active.queue);
+      });
+    }, 15000);
     active.heartbeat = setInterval(function () {
       if (!active || active.ended || active.paused) return;
       void send({
@@ -118,6 +130,7 @@
     if (active.observer) active.observer.disconnect();
     if (active.timer) clearInterval(active.timer);
     if (active.heartbeat) clearInterval(active.heartbeat);
+    if (active.stateTimer) clearInterval(active.stateTimer);
     core.flushCaptureQueue(active.queue);
     var callId = active.callId;
     var chunks = active.queue.unsent.slice();

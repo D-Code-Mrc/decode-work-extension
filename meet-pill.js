@@ -99,6 +99,27 @@
       close.disabled = busy;
     }
 
+    var dot = document.createElement("span");
+    dot.setAttribute("data-testid", "meet-transcript-pill-dot");
+    dot.hidden = true;
+    dot.style.cssText =
+      "width:8px;height:8px;border-radius:999px;background:#e07070;display:none;flex:none";
+
+    function paintCapture(status) {
+      var terminal = decodeMeetCaptions.pillMeetingLabel(status && status.meetingState);
+      if (terminal) {
+        sub.textContent = terminal.text;
+        var showDot = terminal.dot === "done";
+        dot.hidden = !showDot;
+        dot.style.display = showDot ? "block" : "none";
+        if (showDot) cta.textContent = "Terminé";
+        return;
+      }
+      dot.hidden = true;
+      dot.style.display = "none";
+      sub.textContent = decodeMeetCaptions.pillCaptureLabel(status);
+    }
+
     function showFailure(text) {
       sub.textContent = text || decodeWorkUrl.workFailureMessage("server");
       setBusy(false);
@@ -148,7 +169,7 @@
         callId: callId,
         consent: true,
         onStatus: function (status) {
-          sub.textContent = decodeMeetCaptions.pillCaptureLabel(status);
+          paintCapture(status);
         },
       });
       if (!started || started.ok !== true) {
@@ -171,6 +192,7 @@
       removePill();
     });
 
+    root.appendChild(dot);
     root.appendChild(mark);
     root.appendChild(copy);
     root.appendChild(cta);

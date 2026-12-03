@@ -197,7 +197,14 @@ async function syncMeetQueue(callId, rawQueue, ending) {
       decodeMeetCaptions.markChunkOffline(queue);
       break;
     }
+    takeState(posted.data);
     decodeMeetCaptions.markChunkPosted(queue, chunk.seq, syncedAt);
+  }
+  var meetingState = null;
+  function takeState(data) {
+    if (data && data.call && typeof data.call.meetingState === "string") {
+      meetingState = data.call.meetingState;
+    }
   }
   var endedOk = false;
   if (ending && !queue.offline) {
@@ -207,8 +214,10 @@ async function syncMeetQueue(callId, rawQueue, ending) {
       decodeMeetCaptions.captureStopBody(),
     );
     endedOk = stopped.ok === true;
+    if (endedOk) takeState(stopped.data);
     if (!endedOk) decodeMeetCaptions.markChunkOffline(queue);
   }
+  if (!meetingState) meetingState = await readMeetingState(base, callId);
   var stored = decodeMeetCaptions.queueForStorage(queue);
   await chrome.storage.local.set({ [key]: stored });
   return {
@@ -218,7 +227,22 @@ async function syncMeetQueue(callId, rawQueue, ending) {
     queue: stored,
     lineCount: queue.lineCount,
     lastSyncAt: queue.lastSyncAt,
+    meetingState: meetingState,
   };
+}
+
+async function readMeetingState(base, callId) {
+  try {
+    var res = await fetch(base + "/api/v1/os/calls/" + encodeURIComponent(callId), {
+      credentials: "include",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    var data = await res.json();
+    return data && data.call && typeof data.call.meetingState === "string" ? data.call.meetingState : null;
+  } catch (err) {
+    return null;
+  }
 }
 
 async function handleMessage(message, sender) {
@@ -240,6 +264,15 @@ async function handleMessage(message, sender) {
       return { ok: false, kind: "invalid-base", message: decodeWorkUrl.workFailureMessage("invalid-base") };
     }
     return storeBase(parsed.base);
+  }
+
+  if (message.type === "decode-meet-state") {
+    if (!fromMeet(sender)) {
+      return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
+    }
+    var stateBase = await readStoredBase();
+    var state = await readMeetingState(stateBase, message.callId);
+    return { ok: state !== null, meetingState: state };
   }
 
   if (message.type === "decode-meet-heartbeat") {
