@@ -7,7 +7,7 @@
  * (optional_host_permissions, origine précise). credentials: "include"
  * envoie alors le cookie de cette origine.
  */
-importScripts("work-url.js");
+importScripts("work-url.js", "meet-captions-core.js");
 
 var BASE_KEY = "decodeWorkBaseUrl";
 var BASE_VERSION_KEY = "decodeWorkBasePrefVersion";
@@ -176,6 +176,40 @@ async function postJson(base, path, body) {
   return { ok: true, status: res.status, data: parsed.data, kind: "ok", message: "" };
 }
 
+async function syncMeetQueue(callId, rawQueue, ending) {
+  if (!callId || typeof callId !== "string") {
+    return { ok: false, message: "Call manquant." };
+  }
+  var queue = decodeMeetCaptions.queueFromStorage(rawQueue);
+  if (ending) decodeMeetCaptions.flushCaptureQueue(queue);
+  var base = await readStoredBase();
+  var key = decodeMeetCaptions.storageKeyForCall(callId);
+  var syncedAt = new Date().toISOString();
+  var pending = queue.unsent.slice();
+  for (var i = 0; i < pending.length; i++) {
+    var chunk = pending[i];
+    var posted = await postJson(base, decodeMeetCaptions.chunkRequestPath(callId), {
+      seq: chunk.seq,
+      source: "meet",
+      lines: chunk.lines,
+    });
+    if (!posted.ok) {
+      decodeMeetCaptions.markChunkOffline(queue);
+      break;
+    }
+    decodeMeetCaptions.markChunkPosted(queue, chunk.seq, syncedAt);
+  }
+  var stored = decodeMeetCaptions.queueForStorage(queue);
+  await chrome.storage.local.set({ [key]: stored });
+  return {
+    ok: !queue.offline,
+    offline: queue.offline,
+    queue: stored,
+    lineCount: queue.lineCount,
+    lastSyncAt: queue.lastSyncAt,
+  };
+}
+
 async function handleMessage(message, sender) {
   if (!message || sender.id !== chrome.runtime.id) {
     return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
@@ -195,6 +229,13 @@ async function handleMessage(message, sender) {
       return { ok: false, kind: "invalid-base", message: decodeWorkUrl.workFailureMessage("invalid-base") };
     }
     return storeBase(parsed.base);
+  }
+
+  if (message.type === "decode-meet-sync" || message.type === "decode-meet-end") {
+    if (!fromMeet(sender)) {
+      return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
+    }
+    return syncMeetQueue(message.callId, message.queue, message.type === "decode-meet-end");
   }
 
   if (message.type !== "decode-work-post") {

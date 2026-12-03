@@ -21,7 +21,7 @@
   "content_scripts": [
     {
       "matches": ["https://meet.google.com/*"],
-      "js": ["work-url.js", "meet-pill.js"],
+      "js": ["work-url.js", "meet-captions-core.js", "meet-captions.js", "meet-pill.js"],
       "run_at": "document_idle"
     }
   ]

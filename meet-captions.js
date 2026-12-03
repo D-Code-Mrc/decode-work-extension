@@ -1,0 +1,136 @@
+/**
+ * Content script Meet : consentement visible, sous-titres, MutationObserver.
+ * Les POST partent du service worker (file chrome.storage.local).
+ */
+(function () {
+  var core = globalThis.decodeMeetCaptions;
+  var active = null;
+
+  function statusOf(queue) {
+    return {
+      lineCount: queue.lineCount,
+      lastSyncAt: queue.lastSyncAt,
+      offline: queue.offline,
+      paused: queue.paused,
+      ended: queue.ended,
+    };
+  }
+
+  function emitStatus(queue) {
+    if (!active || typeof active.onStatus !== "function") return;
+    active.onStatus(statusOf(queue));
+  }
+
+  function send(message) {
+    if (!globalThis.chrome || !chrome.runtime || !chrome.runtime.sendMessage) {
+      return Promise.resolve({ ok: false, offline: true });
+    }
+    return chrome.runtime.sendMessage(message);
+  }
+
+  function publishVisible() {
+    if (!active || active.paused || active.ended) return;
+    var root = active.root || core.findCaptionRoot(document);
+    if (!root) return;
+    active.root = root;
+    var visible = core.readVisibleCaptions(root);
+    var queue = core.acceptVisibleCaptions(active.queue, visible, new Date().toISOString());
+    active.queue = queue;
+    send({
+      type: "decode-meet-sync",
+      callId: active.callId,
+      queue: core.queueForStorage(queue),
+    }).then(function (result) {
+      if (!active) return;
+      if (result && result.queue) {
+        var remote = core.queueFromStorage(result.queue);
+        active.queue.unsent = remote.unsent;
+        active.queue.lastSyncAt = remote.lastSyncAt;
+        active.queue.offline = remote.offline;
+        active.queue.nextSeq = Math.max(active.queue.nextSeq, remote.nextSeq);
+      } else {
+        core.markChunkOffline(active.queue);
+      }
+      emitStatus(active.queue);
+    });
+  }
+
+  function watchRoot() {
+    if (!active) return;
+    var root = core.findCaptionRoot(document);
+    if (!root) return;
+    if (active.root === root && active.observer) return;
+    if (active.observer) active.observer.disconnect();
+    active.root = root;
+    active.observer = new MutationObserver(function () {
+      publishVisible();
+    });
+    active.observer.observe(root, { childList: true, subtree: true, characterData: true });
+    publishVisible();
+  }
+
+  function start(opts) {
+    if (!opts || opts.consent !== true || !opts.callId) {
+      return { ok: false, reason: "consent" };
+    }
+    if (active && active.observer) active.observer.disconnect();
+    if (active && active.timer) clearInterval(active.timer);
+    var captions = core.armCaptions(document, true);
+    active = {
+      callId: String(opts.callId),
+      queue: core.emptyCaptureQueue(),
+      paused: false,
+      ended: false,
+      root: null,
+      observer: null,
+      timer: null,
+      onStatus: opts.onStatus,
+    };
+    watchRoot();
+    active.timer = setInterval(function () {
+      if (!active || active.ended) return;
+      if (!active.root) watchRoot();
+      else publishVisible();
+    }, 2000);
+    return { ok: true, captions: captions };
+  }
+
+  function setPaused(paused) {
+    if (!active || active.ended) return { ok: false };
+    active.paused = paused === true;
+    active.queue.paused = active.paused;
+    emitStatus(active.queue);
+    return { ok: true, paused: active.paused };
+  }
+
+  function stop(reason) {
+    if (!active) return Promise.resolve({ ok: false });
+    active.ended = true;
+    active.queue.ended = true;
+    if (active.observer) active.observer.disconnect();
+    if (active.timer) clearInterval(active.timer);
+    core.flushCaptureQueue(active.queue);
+    var callId = active.callId;
+    var chunks = active.queue.unsent.slice();
+    emitStatus(active.queue);
+    return send({
+      type: "decode-meet-end",
+      callId: callId,
+      reason: reason || "stop",
+      queue: core.queueForStorage(active.queue),
+      chunks: chunks,
+    });
+  }
+
+  globalThis.decodeMeetCapture = {
+    start: start,
+    setPaused: setPaused,
+    stop: stop,
+  };
+
+  window.addEventListener("pagehide", function () {
+    if (!active || active.ended) return;
+    if (!core.shouldEndCapture("pagehide")) return;
+    void stop("pagehide");
+  });
+})();

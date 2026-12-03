@@ -63,7 +63,7 @@
     title.textContent = "Notes Yamada";
     title.style.fontWeight = "600";
     var sub = document.createElement("div");
-    sub.textContent = "Signale ce Meet \u00e0 Yamada. Lancez la transcription dans Meet.";
+    sub.textContent = "Allume les sous-titres Meet et envoie les lignes \u00e0 Yamada.";
     sub.style.cssText = "font-size:12px;opacity:0.8;margin-top:2px";
     sub.setAttribute("data-testid", "meet-transcript-pill-status");
     sub.setAttribute("aria-live", "polite");
@@ -133,13 +133,31 @@
         removePill();
         return;
       }
-      cta.textContent = "C'est not\u00e9";
-      cta.disabled = true;
+      var callId = result.data && result.data.callId;
       dismiss.disabled = false;
       close.disabled = false;
-      sub.textContent = decodeWorkUrl.isPlainServerMessage(result.data && result.data.message)
-        ? result.data.message.trim()
-        : "C'est not\u00e9. Yamada pourra utiliser la transcription de ce Meet.";
+      if (!callId || !globalThis.decodeMeetCapture) {
+        cta.textContent = "C'est not\u00e9";
+        cta.disabled = true;
+        sub.textContent = decodeWorkUrl.isPlainServerMessage(result.data && result.data.message)
+          ? result.data.message.trim()
+          : "C'est not\u00e9.";
+        return;
+      }
+      var started = decodeMeetCapture.start({
+        callId: callId,
+        consent: true,
+        onStatus: function (status) {
+          sub.textContent = decodeMeetCaptions.pillCaptureLabel(status);
+        },
+      });
+      if (!started || started.ok !== true) {
+        showFailure("Sous-titres non allum\u00e9s.");
+        return;
+      }
+      cta.textContent = "Capture en cours";
+      cta.disabled = true;
+      sub.textContent = decodeMeetCaptions.pillCaptureLabel({ lineCount: 0, lastSyncAt: null });
     }
 
     cta.addEventListener("click", function () {
