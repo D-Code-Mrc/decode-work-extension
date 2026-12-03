@@ -137,6 +137,14 @@ function captureRequestPath(callId) {
   return "/api/v1/os/calls/" + encodeURIComponent(callId) + "/capture";
 }
 
+function captureStopBody() {
+  return { action: "stop" };
+}
+
+function captureHeartbeatBody() {
+  return { action: "heartbeat" };
+}
+
 function storageKeyForCall(callId) {
   return "decodeMeetQueue:" + callId;
 }
@@ -258,6 +266,8 @@ var decodeMeetCaptions = {
   markChunkOffline: markChunkOffline,
   chunkRequestPath: chunkRequestPath,
   captureRequestPath: captureRequestPath,
+  captureStopBody: captureStopBody,
+  captureHeartbeatBody: captureHeartbeatBody,
   storageKeyForCall: storageKeyForCall,
   queueForStorage: queueForStorage,
   queueFromStorage: queueFromStorage,

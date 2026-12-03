@@ -120,6 +120,12 @@ test("la fin vide le reste et ne part que sur quitter, onglet ou stop", () => {
   assert.equal(core.shouldEndCapture("pause"), false);
   assert.equal(core.chunkRequestPath("a b"), "/api/v1/os/calls/a%20b/transcript/chunk");
   assert.equal(core.captureRequestPath("id"), "/api/v1/os/calls/id/capture");
+  assert.deepEqual(core.captureStopBody(), { action: "stop" });
+  assert.deepEqual(core.captureHeartbeatBody(), { action: "heartbeat" });
+  var background = fs.readFileSync(path.join(rootDir, "background.js"), "utf8");
+  assert.match(background, /decode-meet-end/);
+  assert.match(background, /captureStopBody/);
+  assert.match(background, /decode-meet-heartbeat/);
 });
 
 test("le consentement est requis pour allumer les sous-titres", () => {

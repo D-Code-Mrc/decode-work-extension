@@ -199,11 +199,22 @@ async function syncMeetQueue(callId, rawQueue, ending) {
     }
     decodeMeetCaptions.markChunkPosted(queue, chunk.seq, syncedAt);
   }
+  var endedOk = false;
+  if (ending && !queue.offline) {
+    var stopped = await postJson(
+      base,
+      decodeMeetCaptions.captureRequestPath(callId),
+      decodeMeetCaptions.captureStopBody(),
+    );
+    endedOk = stopped.ok === true;
+    if (!endedOk) decodeMeetCaptions.markChunkOffline(queue);
+  }
   var stored = decodeMeetCaptions.queueForStorage(queue);
   await chrome.storage.local.set({ [key]: stored });
   return {
-    ok: !queue.offline,
+    ok: ending ? endedOk : !queue.offline,
     offline: queue.offline,
+    ended: endedOk,
     queue: stored,
     lineCount: queue.lineCount,
     lastSyncAt: queue.lastSyncAt,
@@ -229,6 +240,18 @@ async function handleMessage(message, sender) {
       return { ok: false, kind: "invalid-base", message: decodeWorkUrl.workFailureMessage("invalid-base") };
     }
     return storeBase(parsed.base);
+  }
+
+  if (message.type === "decode-meet-heartbeat") {
+    if (!fromMeet(sender)) {
+      return { ok: false, message: decodeWorkUrl.workFailureMessage("extension") };
+    }
+    var beatBase = await readStoredBase();
+    return postJson(
+      beatBase,
+      decodeMeetCaptions.captureRequestPath(message.callId),
+      decodeMeetCaptions.captureHeartbeatBody(),
+    );
   }
 
   if (message.type === "decode-meet-sync" || message.type === "decode-meet-end") {

@@ -75,6 +75,7 @@
     }
     if (active && active.observer) active.observer.disconnect();
     if (active && active.timer) clearInterval(active.timer);
+    if (active && active.heartbeat) clearInterval(active.heartbeat);
     var captions = core.armCaptions(document, true);
     active = {
       callId: String(opts.callId),
@@ -92,6 +93,13 @@
       if (!active.root) watchRoot();
       else publishVisible();
     }, 2000);
+    active.heartbeat = setInterval(function () {
+      if (!active || active.ended || active.paused) return;
+      void send({
+        type: "decode-meet-heartbeat",
+        callId: active.callId,
+      });
+    }, 60000);
     return { ok: true, captions: captions };
   }
 
@@ -109,6 +117,7 @@
     active.queue.ended = true;
     if (active.observer) active.observer.disconnect();
     if (active.timer) clearInterval(active.timer);
+    if (active.heartbeat) clearInterval(active.heartbeat);
     core.flushCaptureQueue(active.queue);
     var callId = active.callId;
     var chunks = active.queue.unsent.slice();
