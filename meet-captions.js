@@ -49,19 +49,10 @@
       queue: core.queueForStorage(queue),
     }).then(function (result) {
       if (!active) return;
-      if (core.isStaleSync(active.syncSeq, seq)) return;
-      if (result && result.meetingState) active.meetingState = result.meetingState;
-      if (result && result.queue) {
-        var remote = core.queueFromStorage(result.queue);
-        var seenAt = active.queue.seenAt;
-        active.queue.unsent = remote.unsent;
-        active.queue.lastSyncAt = remote.lastSyncAt;
-        active.queue.offline = remote.offline;
-        active.queue.nextSeq = Math.max(active.queue.nextSeq, remote.nextSeq);
-        active.queue.seenAt = seenAt;
-      } else {
-        core.markChunkOffline(active.queue);
-      }
+      var stale = core.isStaleSync(active.syncSeq, seq);
+      if (!stale && result && result.meetingState) active.meetingState = result.meetingState;
+      core.applySyncResult(active.queue, result, stale || !result || !result.queue);
+      if (!stale && (!result || !result.queue)) core.markChunkOffline(active.queue);
       emitStatus(active.queue);
     });
   }
@@ -124,10 +115,11 @@
       });
     }, core.STATE_POLL_MS);
     active.heartbeat = setInterval(function () {
-      if (!active || active.ended || active.paused) return;
+      if (!active || active.ended) return;
       void send({
         type: "decode-meet-heartbeat",
         callId: active.callId,
+        paused: active.paused === true,
       });
     }, 60000);
     return { ok: true, captions: captions };
@@ -141,8 +133,45 @@
     return { ok: true, paused: active.paused };
   }
 
+  function isAutoEnd(reason) {
+    return reason === "leave" || reason === "pagehide" || reason === "url";
+  }
+
+  function isFinalMeetingState(state) {
+    return state === "transcript_ready" || state === "cr_ready" || state === "failed";
+  }
+
+  function applyEndResult(result) {
+    if (!active) return;
+    if (result && result.meetingState) active.meetingState = result.meetingState;
+    if (result && result.callId) active.callId = result.callId;
+    if (result && result.workBase) active.workBase = result.workBase;
+    emitStatus(active.queue);
+  }
+
+  function rereadFinal(result) {
+    var left = 3;
+    function once() {
+      if (!active || left <= 0 || isFinalMeetingState(active.meetingState)) {
+        return Promise.resolve(result);
+      }
+      left -= 1;
+      return new Promise(function (resolve) {
+        setTimeout(resolve, 3000);
+      }).then(function () {
+        if (!active) return result;
+        return send({ type: "decode-meet-state", callId: active.callId }).then(function (read) {
+          applyEndResult(read);
+          return once();
+        });
+      });
+    }
+    return once();
+  }
+
   function stop(reason) {
     if (!active) return Promise.resolve({ ok: false });
+    var why = reason || "stop";
     active.ended = true;
     active.queue.ended = true;
     if (active.observer) active.observer.disconnect();
@@ -153,12 +182,20 @@
     var callId = active.callId;
     var chunks = active.queue.unsent.slice();
     emitStatus(active.queue);
-    return send({
+    var pending = send({
       type: "decode-meet-end",
       callId: callId,
-      reason: reason || "stop",
+      reason: why,
       queue: core.queueForStorage(active.queue),
       chunks: chunks,
+    }).then(function (result) {
+      applyEndResult(result);
+      return result;
+    });
+    if (!isAutoEnd(why)) return pending;
+    return pending.then(function (result) {
+      if (active && isFinalMeetingState(active.meetingState)) return result;
+      return rereadFinal(result);
     });
   }
 

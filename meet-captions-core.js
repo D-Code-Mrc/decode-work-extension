@@ -60,6 +60,7 @@ function emptyCaptureQueue() {
     attempt: 0,
     retryAt: 0,
     seenAt: {},
+    lastVisible: {},
   };
 }
 
@@ -101,19 +102,48 @@ function alreadySeen(queue, speaker, text, nowMs) {
   var prefix = linePrefix(speaker, text);
   if (!prefixKnown(queue, prefix)) return false;
   if (!Number.isFinite(nowMs)) return true;
+  if (queue.lastVisible && queue.lastVisible[prefix]) return true;
   var at = queue.seenAt && queue.seenAt[prefix];
   return Number.isFinite(at) && nowMs - at < CAPTION_SEEN_MS;
 }
 
+function commitFresh(queue, row, stamp, nowMs) {
+  var next = {
+    speaker: captionNorm(row.speaker) || "Inconnu",
+    text: captionNorm(row.text),
+    at: String(stamp || ""),
+  };
+  if (!next.text || !rememberLine(queue, next)) return false;
+  queue.pending.push(next);
+  if (!queue.seenAt) queue.seenAt = {};
+  if (Number.isFinite(nowMs)) queue.seenAt[linePrefix(next.speaker, next.text)] = nowMs;
+  return true;
+}
+
+function commitRepeats(queue, rows, stamp, nowMs) {
+  if (!Number.isFinite(nowMs)) return;
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row) continue;
+    var prefix = linePrefix(row.speaker, row.text);
+    if (!prefixKnown(queue, prefix)) continue;
+    if (queue.lastVisible && queue.lastVisible[prefix]) continue;
+    var at = queue.seenAt && queue.seenAt[prefix];
+    if (Number.isFinite(at) && nowMs - at < CAPTION_SEEN_MS) continue;
+    commitFresh(queue, row, stamp, nowMs);
+  }
+}
+
 function markVisible(queue, rows, nowMs) {
   if (!queue.seenAt) queue.seenAt = {};
+  var next = {};
   for (var i = 0; i < rows.length; i++) {
     if (!rows[i]) continue;
     var prefix = linePrefix(rows[i].speaker, rows[i].text);
-    var prev = queue.seenAt[prefix];
-    if (prefixKnown(queue, prefix) && Number.isFinite(prev) && nowMs - prev >= CAPTION_SEEN_MS) continue;
+    next[prefix] = true;
     queue.seenAt[prefix] = nowMs;
   }
+  queue.lastVisible = next;
 }
 
 function commitLine(queue, line, nowMs) {
@@ -143,6 +173,7 @@ function acceptTimedCaptions(queue, visible, at, chunkSize, nowMs) {
     if (!text) continue;
     rows.push({ speaker: speaker, text: text });
   }
+  commitRepeats(queue, rows, stamp, nowMs);
   var earlier = rows.slice(0, Math.max(0, rows.length - 1));
   for (var e = 0; e < earlier.length; e++) {
     commitLine(queue, { speaker: earlier[e].speaker, text: earlier[e].text, at: stamp }, nowMs);
@@ -243,8 +274,42 @@ function captureStopBody() {
   return { action: "stop" };
 }
 
-function captureHeartbeatBody() {
-  return { action: "heartbeat" };
+function captureHeartbeatBody(paused) {
+  var body = { action: "heartbeat" };
+  if (paused === true) body.paused = true;
+  return body;
+}
+
+function maxSyncAt(current, incoming) {
+  if (typeof incoming !== "string" || !incoming) return typeof current === "string" && current ? current : null;
+  if (typeof current !== "string" || !current) return incoming;
+  return incoming > current ? incoming : current;
+}
+
+function applySyncResult(queue, result, stale) {
+  var incoming = null;
+  if (result && typeof result.lastSyncAt === "string") incoming = result.lastSyncAt;
+  if (result && result.queue && typeof result.queue.lastSyncAt === "string") {
+    incoming = maxSyncAt(incoming, result.queue.lastSyncAt);
+  }
+  queue.lastSyncAt = maxSyncAt(queue.lastSyncAt, incoming);
+  if (stale || !result || !result.queue) return queue;
+  var remote = queueFromStorage(result.queue);
+  var seenAt = queue.seenAt;
+  var lastVisible = queue.lastVisible;
+  var keptSync = queue.lastSyncAt;
+  queue.unsent = remote.unsent;
+  queue.offline = remote.offline;
+  queue.nextSeq = Math.max(queue.nextSeq || 0, remote.nextSeq || 0);
+  queue.seenAt = seenAt;
+  queue.lastVisible = lastVisible;
+  queue.lastSyncAt = maxSyncAt(keptSync, remote.lastSyncAt);
+  return queue;
+}
+
+function shouldReadCallState(lastAt, nowMs) {
+  if (!Number.isFinite(lastAt)) return true;
+  return nowMs - lastAt >= STATE_POLL_MS;
 }
 
 function storageKeyForCall(callId) {
@@ -498,6 +563,9 @@ var decodeMeetCaptions = {
   offerPillAction: offerPillAction,
   crCallHref: crCallHref,
   shouldHoldPill: shouldHoldPill,
+  maxSyncAt: maxSyncAt,
+  applySyncResult: applySyncResult,
+  shouldReadCallState: shouldReadCallState,
 };
 
 if (typeof globalThis !== "undefined") {

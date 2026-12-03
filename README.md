@@ -1,6 +1,6 @@
 # decode-work Chrome extension
 
-Extension Chrome (Manifest V3, v0.3.0) pour [decode-work.fr](https://decode-work.fr) :
+Extension Chrome (Manifest V3, v0.3.1) pour [decode-work.fr](https://decode-work.fr) :
 
 1. **Clipper** : envoyer l'onglet courant vers decode-work
 2. **Pastille Meet** : sur Google Meet, signaler le Meet à Yamada

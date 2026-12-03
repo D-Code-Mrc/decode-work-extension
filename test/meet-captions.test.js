@@ -195,7 +195,7 @@ test("permissions minimales : storage déjà là, pas de micro ni tabCapture", (
   assert.match(content, /pagehide/);
   assert.equal(content.includes("\u2014"), false);
   assert.equal(content.includes("\u2013"), false);
-  assert.equal(manifest.version, "0.3.0");
+  assert.equal(manifest.version, "0.3.1");
   var pill = fs.readFileSync(path.join(rootDir, "meet-pill.js"), "utf8");
   assert.equal(pill.includes("Yamada pourra utiliser la transcription de ce Meet"), false);
   assert.match(pill, /isInsideMeetCall/);
@@ -361,4 +361,35 @@ test("blocked n'arme pas, et la synchro ignore une réponse plus ancienne", () =
   assert.match(captions, /STATE_POLL_MS/);
   assert.match(captions, /isStaleSync/);
   assert.equal(pill.includes("\u2014"), false);
+});
+
+test("une ligne visible à 0, 62 s et 122 s reste une seule ligne", () => {
+  var queue = core.emptyCaptureQueue();
+  var t0 = Date.parse("2026-12-03T14:00:00.000Z");
+  var line = [{ speaker: "Léa", text: "Oui" }];
+  core.acceptVisibleCaptions(queue, line, new Date(t0).toISOString(), 4, t0);
+  core.acceptVisibleCaptions(queue, line, new Date(t0 + 62000).toISOString(), 4, t0 + 62000);
+  core.acceptVisibleCaptions(queue, line, new Date(t0 + 122000).toISOString(), 4, t0 + 122000);
+  assert.equal(queue.lineCount, 1);
+});
+
+test("lastSyncAt garde le plus récent même si le reste est ignoré", () => {
+  var queue = core.emptyCaptureQueue();
+  queue.lastSyncAt = "2026-12-03T14:00:05.000Z";
+  queue.unsent = [{ seq: 1, lines: [], source: "meet" }];
+  core.applySyncResult(
+    queue,
+    {
+      lastSyncAt: "2026-12-03T14:00:09.000Z",
+      queue: { unsent: [], lastSyncAt: "2026-12-03T14:00:01.000Z", nextSeq: 4 },
+    },
+    true,
+  );
+  assert.equal(queue.lastSyncAt, "2026-12-03T14:00:09.000Z");
+  assert.equal(queue.unsent.length, 1);
+  assert.equal(queue.nextSeq, 0);
+  assert.deepEqual(core.captureHeartbeatBody(true), { action: "heartbeat", paused: true });
+  assert.equal(core.shouldReadCallState(1000, 14000), false);
+  assert.equal(core.shouldReadCallState(1000, 16000), true);
+  assert.equal(core.shouldReadCallState(undefined, 16000), true);
 });

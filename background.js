@@ -183,6 +183,12 @@ async function syncMeetQueue(callId, rawQueue, ending) {
   var queue = decodeMeetCaptions.queueFromStorage(rawQueue);
   if (ending) decodeMeetCaptions.flushCaptureQueue(queue);
   var base = await readStoredBase();
+  var meetingState = null;
+  function takeState(data) {
+    if (data && data.call && typeof data.call.meetingState === "string") {
+      meetingState = data.call.meetingState;
+    }
+  }
   var key = decodeMeetCaptions.storageKeyForCall(callId);
   var syncedAt = new Date().toISOString();
   var pending = queue.unsent.slice();
@@ -215,12 +221,6 @@ async function syncMeetQueue(callId, rawQueue, ending) {
     takeState(posted.data);
     decodeMeetCaptions.markChunkPosted(queue, chunk.seq, syncedAt);
   }
-  var meetingState = null;
-  function takeState(data) {
-    if (data && data.call && typeof data.call.meetingState === "string") {
-      meetingState = data.call.meetingState;
-    }
-  }
   var endedOk = false;
   if (ending && !queue.offline) {
     var stopped = await postJson(
@@ -243,19 +243,35 @@ async function syncMeetQueue(callId, rawQueue, ending) {
     lineCount: queue.lineCount,
     lastSyncAt: queue.lastSyncAt,
     meetingState: meetingState,
+    callId: callId,
+    workBase: base,
   };
 }
 
+var callStateReadAt = {};
+var callStateValue = {};
+
 async function readMeetingState(base, callId) {
+  var now = Date.now();
+  if (!decodeMeetCaptions.shouldReadCallState(callStateReadAt[callId], now)) {
+    return Object.prototype.hasOwnProperty.call(callStateValue, callId) ? callStateValue[callId] : null;
+  }
+  callStateReadAt[callId] = now;
   try {
     var res = await fetch(base + "/api/v1/os/calls/" + encodeURIComponent(callId), {
       credentials: "include",
       headers: { Accept: "application/json" },
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      callStateValue[callId] = null;
+      return null;
+    }
     var data = await res.json();
-    return data && data.call && typeof data.call.meetingState === "string" ? data.call.meetingState : null;
+    var state = data && data.call && typeof data.call.meetingState === "string" ? data.call.meetingState : null;
+    callStateValue[callId] = state;
+    return state;
   } catch (err) {
+    callStateValue[callId] = null;
     return null;
   }
 }
@@ -298,7 +314,7 @@ async function handleMessage(message, sender) {
     return postJson(
       beatBase,
       decodeMeetCaptions.captureRequestPath(message.callId),
-      decodeMeetCaptions.captureHeartbeatBody(),
+      decodeMeetCaptions.captureHeartbeatBody(message.paused === true),
     );
   }
 

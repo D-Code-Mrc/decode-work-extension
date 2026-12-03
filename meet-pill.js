@@ -133,8 +133,30 @@
       if (status && status.callId) held.callId = status.callId;
       if (status && status.workBase) held.workBase = status.workBase;
       var state = status && status.meetingState ? status.meetingState : "";
+      var ended = Boolean(status && status.ended);
       root.setAttribute("data-meeting-state", state);
+      if (ended) root.setAttribute("data-hold", "1");
       var terminal = decodeMeetCaptions.pillMeetingLabel(state);
+      if (ended) {
+        pauseBtn.hidden = true;
+        stopBtn.hidden = true;
+        var endedCallId = (status && status.callId) || held.callId;
+        var endedBase =
+          (status && status.workBase) ||
+          held.workBase ||
+          (globalThis.decodeWorkUrl && decodeWorkUrl.DEFAULT_WORK_BASE);
+        var endedHref = decodeMeetCaptions.crCallHref(endedBase, endedCallId);
+        if (endedHref) {
+          crLink.href = endedHref;
+          crLink.textContent = "Terminé, ouvrir le CR";
+          crLink.hidden = false;
+          sub.textContent = "";
+          cta.hidden = true;
+          dot.hidden = false;
+          dot.style.display = "block";
+        }
+        return;
+      }
       if (terminal) {
         var showDot = terminal.dot === "done";
         dot.hidden = !showDot;
