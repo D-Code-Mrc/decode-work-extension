@@ -33,11 +33,15 @@
 
   function publishVisible() {
     if (!active || active.paused || active.ended) return;
+    var now = Date.now();
+    if (!core.shouldPublishVisible(active.lastPublishAt, now)) return;
     var root = active.root || core.findCaptionRoot(document);
     if (!root) return;
     active.root = root;
+    active.lastPublishAt = now;
+    var seq = (active.syncSeq = (active.syncSeq || 0) + 1);
     var visible = core.readVisibleCaptions(root);
-    var queue = core.acceptVisibleCaptions(active.queue, visible, new Date().toISOString(), undefined, Date.now());
+    var queue = core.acceptVisibleCaptions(active.queue, visible, new Date().toISOString(), undefined, now);
     active.queue = queue;
     send({
       type: "decode-meet-sync",
@@ -45,13 +49,16 @@
       queue: core.queueForStorage(queue),
     }).then(function (result) {
       if (!active) return;
+      if (core.isStaleSync(active.syncSeq, seq)) return;
       if (result && result.meetingState) active.meetingState = result.meetingState;
       if (result && result.queue) {
         var remote = core.queueFromStorage(result.queue);
+        var seenAt = active.queue.seenAt;
         active.queue.unsent = remote.unsent;
         active.queue.lastSyncAt = remote.lastSyncAt;
         active.queue.offline = remote.offline;
         active.queue.nextSeq = Math.max(active.queue.nextSeq, remote.nextSeq);
+        active.queue.seenAt = seenAt;
       } else {
         core.markChunkOffline(active.queue);
       }
@@ -82,6 +89,9 @@
     if (active && active.heartbeat) clearInterval(active.heartbeat);
     if (active && active.stateTimer) clearInterval(active.stateTimer);
     var captions = core.armCaptions(document, true);
+    if (!captions || captions.ok !== true) {
+      return { ok: false, reason: "captions", message: core.CAPTIONS_ARM_HINT };
+    }
     active = {
       callId: String(opts.callId),
       queue: core.emptyCaptureQueue(),
@@ -112,7 +122,7 @@
         active.meetingState = result.meetingState;
         emitStatus(active.queue);
       });
-    }, 15000);
+    }, core.STATE_POLL_MS);
     active.heartbeat = setInterval(function () {
       if (!active || active.ended || active.paused) return;
       void send({

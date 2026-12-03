@@ -127,7 +127,11 @@
     crLink.setAttribute("data-testid", "meet-transcript-pill-cr");
     crLink.style.cssText = "color:#fff;font:inherit;font-size:13px";
 
+    var held = { callId: null, workBase: null };
+
     function paintCapture(status) {
+      if (status && status.callId) held.callId = status.callId;
+      if (status && status.workBase) held.workBase = status.workBase;
       var state = status && status.meetingState ? status.meetingState : "";
       root.setAttribute("data-meeting-state", state);
       var terminal = decodeMeetCaptions.pillMeetingLabel(state);
@@ -137,12 +141,19 @@
         dot.style.display = showDot ? "block" : "none";
         pauseBtn.hidden = true;
         stopBtn.hidden = true;
-        if (showDot && status && status.callId && status.workBase) {
-          crLink.href = String(status.workBase).replace(/\/$/, "") + "/calls/" + encodeURIComponent(status.callId);
+        var callId = (status && status.callId) || held.callId;
+        var workBase =
+          (status && status.workBase) ||
+          held.workBase ||
+          (globalThis.decodeWorkUrl && decodeWorkUrl.DEFAULT_WORK_BASE);
+        var href = showDot ? decodeMeetCaptions.crCallHref(workBase, callId) : "";
+        if (href) {
+          crLink.href = href;
           crLink.textContent = "Terminé, ouvrir le CR";
           crLink.hidden = false;
           sub.textContent = "";
           cta.hidden = true;
+          if (decodeMeetCaptions.shouldHoldPill(state)) root.setAttribute("data-hold", "1");
         } else {
           crLink.hidden = true;
           cta.hidden = false;
@@ -210,12 +221,18 @@
         showFailure(result.message || decodeWorkUrl.workFailureMessage("server"));
         return;
       }
-      if (isDismiss || (result.data && result.data.status === "dismissed")) {
+      var follow = decodeMeetCaptions.offerPillAction(result.data);
+      if (follow.action === "blocked") {
+        showFailure(follow.message);
+        cta.textContent = follow.cta || "Commencer la transcription";
+        return;
+      }
+      if (isDismiss || follow.action === "dismiss") {
         hiddenUris.add(meetUri);
         removePill();
         return;
       }
-      var callId = result.data && result.data.callId;
+      var callId = follow.action === "start" ? follow.callId : "";
       dismiss.disabled = false;
       close.disabled = false;
       if (!callId || !globalThis.decodeMeetCapture) {
@@ -234,9 +251,10 @@
         },
       });
       if (!started || started.ok !== true) {
-        showFailure("Sous-titres non allum\u00e9s.");
+        showFailure((started && started.message) || decodeMeetCaptions.CAPTIONS_ARM_HINT);
         return;
       }
+      held.callId = callId;
       cta.textContent = "Capture en cours";
       cta.disabled = true;
       pauseBtn.hidden = false;
@@ -268,6 +286,8 @@
   }
 
   function sync() {
+    var heldPill = document.getElementById(ROOT_ID);
+    if (heldPill && heldPill.getAttribute("data-hold") === "1") return;
     if (!decodeMeetCaptions.isInsideMeetCall(document)) {
       removePill();
       return;

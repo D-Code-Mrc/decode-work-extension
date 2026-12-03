@@ -283,3 +283,82 @@ test("jsdom lit la région Sous-titres, pas une classe obfusquée", () => {
   );
   assert.equal(kept.clicked, false);
 });
+
+test("locuteur = premier bloc, texte sans le nom collé", () => {
+  var JSDOM = require("jsdom").JSDOM;
+  var dom = new JSDOM(
+    "<!doctype html><body><div role='region' aria-label='Sous-titres'>" +
+      "<div><div><span>Marc</span><span> André</span><span> Gendre</span></div><div>Bonjour à tous</div></div>" +
+      "<div><div>Léa</div><div>Oui, je note.</div></div>" +
+      "<div><div><span>Marc</span><span> André</span><span> Gendre</span></div><div>On se revoit jeudi.</div></div>" +
+      "</div></body>",
+  );
+  var lines = core.readVisibleCaptions(core.findCaptionRoot(dom.window.document));
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0].speaker, "Marc André Gendre");
+  assert.equal(lines[0].text, "Bonjour à tous");
+  assert.equal(lines[0].text.includes("Marc"), false);
+  assert.equal(lines[1].speaker, "Léa");
+  assert.equal(lines[1].text, "Oui, je note.");
+  assert.equal(lines[1].text.includes("Léa"), false);
+  assert.equal(lines[2].speaker, "Marc André Gendre");
+  assert.equal(lines[2].text, "On se revoit jeudi.");
+  assert.equal(lines[2].text.includes("Gendre"), false);
+});
+
+test("Oui de Léa 10 min plus tard compte pour 2 lignes", () => {
+  var queue = core.emptyCaptureQueue();
+  var t0 = Date.parse("2026-12-03T14:00:00.000Z");
+  function at(ms) {
+    return new Date(ms).toISOString();
+  }
+  core.acceptVisibleCaptions(queue, [{ speaker: "Léa", text: "Oui" }], at(t0), 4, t0);
+  core.acceptVisibleCaptions(queue, [], at(t0 + 2000), 4, t0 + 2000);
+  assert.equal(queue.lineCount, 1);
+  core.acceptVisibleCaptions(queue, [{ speaker: "Léa", text: "Oui" }], at(t0 + 10 * 60 * 1000), 4, t0 + 10 * 60 * 1000);
+  core.acceptVisibleCaptions(queue, [], at(t0 + 10 * 60 * 1000 + 2000), 4, t0 + 10 * 60 * 1000 + 2000);
+  assert.equal(queue.lineCount, 2);
+  core.acceptVisibleCaptions(
+    queue,
+    [{ speaker: "Léa", text: "Oui" }],
+    at(t0 + 10 * 60 * 1000 + 5000),
+    4,
+    t0 + 10 * 60 * 1000 + 5000,
+  );
+  core.acceptVisibleCaptions(queue, [], at(t0 + 10 * 60 * 1000 + 8000), 4, t0 + 10 * 60 * 1000 + 8000);
+  assert.equal(queue.lineCount, 2);
+});
+
+test("blocked n'arme pas, et la synchro ignore une réponse plus ancienne", () => {
+  var blocked = core.offerPillAction({
+    status: "blocked",
+    message: "Un call est déjà en cours (« Revue »). Un seul call à la fois.",
+  });
+  assert.equal(blocked.action, "blocked");
+  assert.equal(blocked.cta, "Commencer la transcription");
+  assert.match(blocked.message, /Revue/);
+  assert.equal(core.offerPillAction({ status: "armed", callId: "abc" }).action, "start");
+  assert.equal(core.shouldPublishVisible(1000, 1499), false);
+  assert.equal(core.shouldPublishVisible(1000, 1500), true);
+  assert.equal(core.PUBLISH_GAP_MS, 500);
+  assert.equal(core.STATE_POLL_MS, 15000);
+  assert.equal(core.isStaleSync(2, 1), true);
+  assert.equal(core.isStaleSync(2, 2), false);
+  assert.equal(core.crCallHref("https://decode-work.fr/", "call-1"), "https://decode-work.fr/calls/call-1");
+  assert.equal(core.shouldHoldPill("transcript_ready"), true);
+  assert.equal(core.shouldHoldPill("capturing"), false);
+  assert.equal(core.CAPTIONS_ARM_HINT, "Allume les sous-titres (CC) dans Meet pour commencer.");
+  var fs = require("node:fs");
+  var path = require("node:path");
+  var pill = fs.readFileSync(path.join(__dirname, "..", "meet-pill.js"), "utf8");
+  var captions = fs.readFileSync(path.join(__dirname, "..", "meet-captions.js"), "utf8");
+  var armAt = pill.indexOf("CAPTIONS_ARM_HINT");
+  var runningAt = pill.indexOf('cta.textContent = "Capture en cours"');
+  assert.ok(armAt > 0);
+  assert.ok(runningAt > armAt);
+  assert.match(pill, /data-hold/);
+  assert.match(pill, /status === "blocked"|follow.action === "blocked"/);
+  assert.match(captions, /STATE_POLL_MS/);
+  assert.match(captions, /isStaleSync/);
+  assert.equal(pill.includes("\u2014"), false);
+});

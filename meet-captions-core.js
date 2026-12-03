@@ -4,6 +4,10 @@
  */
 
 var MEET_CAPTION_CHUNK_SIZE = 4;
+var CAPTION_SEEN_MS = 30000;
+var PUBLISH_GAP_MS = 500;
+var STATE_POLL_MS = 15000;
+var CAPTIONS_ARM_HINT = "Allume les sous-titres (CC) dans Meet pour commencer.";
 var MEET_CAPTION_PERMISSIONS = ["activeTab", "scripting", "storage", "cookies"];
 var MEET_CAPTION_HOSTS = [
   "https://decode-work.fr/*",
@@ -55,6 +59,7 @@ function emptyCaptureQueue() {
     live: null,
     attempt: 0,
     retryAt: 0,
+    seenAt: {},
   };
 }
 
@@ -80,8 +85,11 @@ function sealPending(queue, chunkSize) {
  * Snapshot visible (locuteur + texte, sans horodatage).
  * Une ligne qui grandit encore dans `pending` est mise à jour, pas dupliquée.
  */
-function alreadySeen(queue, speaker, text) {
-  var prefix = captionNorm(speaker) + "\n" + captionNorm(text) + "\n";
+function linePrefix(speaker, text) {
+  return captionNorm(speaker) + "\n" + captionNorm(text) + "\n";
+}
+
+function prefixKnown(queue, prefix) {
   var keys = Object.keys(queue.keys || {});
   for (var i = 0; i < keys.length; i++) {
     if (keys[i].indexOf(prefix) === 0) return true;
@@ -89,15 +97,38 @@ function alreadySeen(queue, speaker, text) {
   return false;
 }
 
-function commitLine(queue, line) {
+function alreadySeen(queue, speaker, text, nowMs) {
+  var prefix = linePrefix(speaker, text);
+  if (!prefixKnown(queue, prefix)) return false;
+  if (!Number.isFinite(nowMs)) return true;
+  var at = queue.seenAt && queue.seenAt[prefix];
+  return Number.isFinite(at) && nowMs - at < CAPTION_SEEN_MS;
+}
+
+function markVisible(queue, rows, nowMs) {
+  if (!queue.seenAt) queue.seenAt = {};
+  for (var i = 0; i < rows.length; i++) {
+    if (!rows[i]) continue;
+    var prefix = linePrefix(rows[i].speaker, rows[i].text);
+    var prev = queue.seenAt[prefix];
+    if (prefixKnown(queue, prefix) && Number.isFinite(prev) && nowMs - prev >= CAPTION_SEEN_MS) continue;
+    queue.seenAt[prefix] = nowMs;
+  }
+}
+
+function commitLine(queue, line, nowMs) {
   var next = {
     speaker: captionNorm(line.speaker) || "Inconnu",
     text: captionNorm(line.text),
     at: String(line.at || ""),
   };
-  if (!next.text || alreadySeen(queue, next.speaker, next.text)) return false;
+  if (!next.text || alreadySeen(queue, next.speaker, next.text, nowMs)) return false;
   if (!rememberLine(queue, next)) return false;
   queue.pending.push(next);
+  if (Number.isFinite(nowMs)) {
+    if (!queue.seenAt) queue.seenAt = {};
+    queue.seenAt[linePrefix(next.speaker, next.text)] = nowMs;
+  }
   return true;
 }
 
@@ -114,7 +145,7 @@ function acceptTimedCaptions(queue, visible, at, chunkSize, nowMs) {
   }
   var earlier = rows.slice(0, Math.max(0, rows.length - 1));
   for (var e = 0; e < earlier.length; e++) {
-    commitLine(queue, { speaker: earlier[e].speaker, text: earlier[e].text, at: stamp });
+    commitLine(queue, { speaker: earlier[e].speaker, text: earlier[e].text, at: stamp }, nowMs);
   }
   var last = rows.length ? rows[rows.length - 1] : null;
   if (queue.live) {
@@ -124,20 +155,21 @@ function acceptTimedCaptions(queue, visible, at, chunkSize, nowMs) {
       (last.text === queue.live.text || last.text.indexOf(queue.live.text) === 0);
     if (!grows) {
       queue.live.at = stamp;
-      commitLine(queue, queue.live);
+      commitLine(queue, queue.live, nowMs);
       queue.live = null;
     } else if (last.text !== queue.live.text) {
       queue.live.text = last.text;
       queue.live.at = stamp;
       queue.live.since = nowMs;
     } else if (nowMs - queue.live.since >= CAPTION_STABLE_MS) {
-      commitLine(queue, queue.live);
+      commitLine(queue, queue.live, nowMs);
       queue.live = null;
     }
   }
   if (!queue.live && last) {
     queue.live = { speaker: last.speaker, text: last.text, at: stamp, since: nowMs };
   }
+  if (Number.isFinite(nowMs)) markVisible(queue, rows, nowMs);
   sealPending(queue, chunkSize);
   return queue;
 }
@@ -170,7 +202,7 @@ function acceptVisibleCaptions(queue, visible, at, chunkSize, nowMs) {
 
 function flushCaptureQueue(queue) {
   if (queue.live) {
-    commitLine(queue, queue.live);
+    commitLine(queue, queue.live, Date.now());
     queue.live = null;
   }
   if (queue.pending.length) {
@@ -233,6 +265,7 @@ function queueForStorage(queue) {
     live: queue.live,
     attempt: queue.attempt || 0,
     retryAt: queue.retryAt || 0,
+    seenAt: queue.seenAt && typeof queue.seenAt === "object" ? queue.seenAt : {},
   };
 }
 
@@ -251,6 +284,7 @@ function queueFromStorage(raw) {
   queue.live = raw.live && typeof raw.live === "object" ? raw.live : null;
   queue.attempt = Number.isFinite(raw.attempt) ? raw.attempt : 0;
   queue.retryAt = Number.isFinite(raw.retryAt) ? raw.retryAt : 0;
+  queue.seenAt = raw.seenAt && typeof raw.seenAt === "object" ? raw.seenAt : {};
   return queue;
 }
 
@@ -312,22 +346,66 @@ function readVisibleCaptions(root) {
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i];
     if (!row) continue;
-    var speaker = "";
-    var text = "";
-    var spans = typeof row.querySelectorAll === "function" ? row.querySelectorAll("span") : [];
-    if (spans.length >= 2) {
-      speaker = spans[0].textContent || "";
-      text = spans[spans.length - 1].textContent || "";
-    } else if (typeof row.querySelector === "function") {
-      var speakerEl = row.querySelector("[data-caption-speaker]");
-      var textEl = row.querySelector("[data-caption-text]");
-      speaker = speakerEl && speakerEl.textContent ? speakerEl.textContent : "";
-      text = textEl && textEl.textContent ? textEl.textContent : row.textContent || "";
+    var header = null;
+    var body = null;
+    if (typeof row.querySelector === "function") {
+      header = row.querySelector("[data-caption-speaker]");
+      body = row.querySelector("[data-caption-text]");
     }
-    if (!captionNorm(text)) continue;
-    out.push({ speaker: captionNorm(speaker) || "Inconnu", text: text });
+    if (!header && row.firstElementChild) header = row.firstElementChild;
+    var speaker = captionNorm(header && header.textContent);
+    var text = "";
+    if (body && body !== header) {
+      text = captionNorm(body.textContent);
+    } else if (header && row.children && row.children.length > 1) {
+      var parts = [];
+      for (var c = 0; c < row.children.length; c++) {
+        if (row.children[c] === header) continue;
+        parts.push(row.children[c].textContent || "");
+      }
+      text = captionNorm(parts.join(" "));
+    } else {
+      text = captionNorm(row.textContent);
+    }
+    if (speaker && text.indexOf(speaker) === 0) {
+      text = captionNorm(text.slice(speaker.length).replace(/^:/, ""));
+    }
+    if (!text) continue;
+    out.push({ speaker: speaker || "Inconnu", text: text });
   }
   return out;
+}
+
+function shouldPublishVisible(lastAt, nowMs) {
+  if (!Number.isFinite(lastAt)) return true;
+  return nowMs - lastAt >= PUBLISH_GAP_MS;
+}
+
+function isStaleSync(latestSeq, seq) {
+  return Number(seq) < Number(latestSeq);
+}
+
+function offerPillAction(data) {
+  if (data && data.status === "blocked") {
+    return {
+      action: "blocked",
+      message: typeof data.message === "string" ? data.message : "",
+      cta: "Commencer la transcription",
+    };
+  }
+  if (data && data.status === "dismissed") return { action: "dismiss" };
+  if (data && data.callId) return { action: "start", callId: String(data.callId) };
+  return { action: "noted", cta: "Commencer la transcription" };
+}
+
+function crCallHref(workBase, callId) {
+  var base = String(workBase || "").replace(/\/$/, "");
+  if (!base || !callId) return "";
+  return base + "/calls/" + encodeURIComponent(String(callId));
+}
+
+function shouldHoldPill(meetingState) {
+  return meetingState === "transcript_ready" || meetingState === "cr_ready";
 }
 
 function findCaptionRoot(doc) {
@@ -386,6 +464,10 @@ function armCaptions(doc, consent) {
 
 var decodeMeetCaptions = {
   CHUNK_SIZE: MEET_CAPTION_CHUNK_SIZE,
+  CAPTION_SEEN_MS: CAPTION_SEEN_MS,
+  PUBLISH_GAP_MS: PUBLISH_GAP_MS,
+  STATE_POLL_MS: STATE_POLL_MS,
+  CAPTIONS_ARM_HINT: CAPTIONS_ARM_HINT,
   PERMISSIONS: MEET_CAPTION_PERMISSIONS,
   HOSTS: MEET_CAPTION_HOSTS,
   captionLineKey: captionLineKey,
@@ -411,6 +493,11 @@ var decodeMeetCaptions = {
   meetCodeInUrl: meetCodeInUrl,
   nextBackoffMs: nextBackoffMs,
   armCaptions: armCaptions,
+  shouldPublishVisible: shouldPublishVisible,
+  isStaleSync: isStaleSync,
+  offerPillAction: offerPillAction,
+  crCallHref: crCallHref,
+  shouldHoldPill: shouldHoldPill,
 };
 
 if (typeof globalThis !== "undefined") {
