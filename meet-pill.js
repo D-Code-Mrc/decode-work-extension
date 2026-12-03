@@ -86,6 +86,23 @@
     dismiss.style.cssText =
       "width:32px;height:32px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:transparent;color:#fff;cursor:pointer;font-size:18px";
 
+    var pauseBtn = document.createElement("button");
+    pauseBtn.type = "button";
+    pauseBtn.textContent = "Pause";
+    pauseBtn.hidden = true;
+    pauseBtn.setAttribute("aria-pressed", "false");
+    pauseBtn.setAttribute("data-testid", "meet-transcript-pill-pause");
+    pauseBtn.style.cssText =
+      "border:none;border-radius:999px;padding:8px 12px;font:inherit;cursor:pointer;background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.25)";
+
+    var stopBtn = document.createElement("button");
+    stopBtn.type = "button";
+    stopBtn.textContent = "Arrêter";
+    stopBtn.hidden = true;
+    stopBtn.setAttribute("data-testid", "meet-transcript-pill-stop");
+    stopBtn.style.cssText =
+      "border:none;border-radius:999px;padding:8px 12px;font:inherit;cursor:pointer;background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.25)";
+
     var close = document.createElement("button");
     close.type = "button";
     close.textContent = "Fermer";
@@ -106,19 +123,46 @@
       "width:8px;height:8px;border-radius:999px;background:#e07070;display:none;flex:none";
 
     function paintCapture(status) {
-      var terminal = decodeMeetCaptions.pillMeetingLabel(status && status.meetingState);
+      var state = status && status.meetingState ? status.meetingState : "";
+      root.setAttribute("data-meeting-state", state);
+      var terminal = decodeMeetCaptions.pillMeetingLabel(state);
       if (terminal) {
         sub.textContent = terminal.text;
         var showDot = terminal.dot === "done";
         dot.hidden = !showDot;
         dot.style.display = showDot ? "block" : "none";
         if (showDot) cta.textContent = "Terminé";
+        pauseBtn.hidden = true;
+        stopBtn.hidden = true;
         return;
       }
       dot.hidden = true;
       dot.style.display = "none";
-      sub.textContent = decodeMeetCaptions.pillCaptureLabel(status);
+      var label = decodeMeetCaptions.pillCaptureLabel(status);
+      sub.textContent = status && status.paused ? label + " En pause." : label;
     }
+
+    pauseBtn.addEventListener("click", function () {
+      if (!globalThis.decodeMeetCapture) return;
+      var nextPaused = pauseBtn.getAttribute("aria-pressed") !== "true";
+      var result = decodeMeetCapture.setPaused(nextPaused);
+      var paused = Boolean(result && result.paused);
+      pauseBtn.setAttribute("aria-pressed", paused ? "true" : "false");
+      pauseBtn.textContent = paused ? "Reprendre" : "Pause";
+    });
+
+    stopBtn.addEventListener("click", function () {
+      if (!globalThis.decodeMeetCapture) return;
+      stopBtn.disabled = true;
+      pauseBtn.disabled = true;
+      var pending = decodeMeetCapture.stop("stop");
+      if (!pending || !pending.then) return;
+      pending.then(function (result) {
+        if (result && result.meetingState) {
+          paintCapture({ meetingState: result.meetingState, lineCount: 0, lastSyncAt: null });
+        }
+      });
+    });
 
     function showFailure(text) {
       sub.textContent = text || decodeWorkUrl.workFailureMessage("server");
@@ -178,6 +222,8 @@
       }
       cta.textContent = "Capture en cours";
       cta.disabled = true;
+      pauseBtn.hidden = false;
+      stopBtn.hidden = false;
       sub.textContent = decodeMeetCaptions.pillCaptureLabel({ lineCount: 0, lastSyncAt: null });
     }
 
@@ -196,6 +242,8 @@
     root.appendChild(mark);
     root.appendChild(copy);
     root.appendChild(cta);
+    root.appendChild(pauseBtn);
+    root.appendChild(stopBtn);
     root.appendChild(dismiss);
     root.appendChild(close);
     document.documentElement.appendChild(root);

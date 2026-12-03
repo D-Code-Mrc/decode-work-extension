@@ -130,6 +130,13 @@ test("la fin vide le reste et ne part que sur quitter, onglet ou stop", () => {
   assert.deepEqual(core.pillMeetingLabel("cr_ready"), { dot: "done", text: "Terminé, ouvrir le CR" });
   assert.equal(core.pillMeetingLabel("capturing"), null);
   assert.equal(core.pillMeetingLabel("failed").text, "Capture interrompue");
+  var pill = fs.readFileSync(path.join(rootDir, "meet-pill.js"), "utf8");
+  assert.match(pill, /meet-transcript-pill-pause/);
+  assert.match(pill, /meet-transcript-pill-stop/);
+  assert.match(pill, /setPaused/);
+  assert.match(pill, /stop\("stop"\)/);
+  assert.match(pill, /data-meeting-state/);
+  assert.equal(pill.includes("\u2014"), false);
 });
 
 test("le consentement est requis pour allumer les sous-titres", () => {
