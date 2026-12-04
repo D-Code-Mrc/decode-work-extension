@@ -6,8 +6,28 @@
 
 (function () {
   var ROOT_ID = "decode-meet-transcript-pill-root";
+  var DOCK_ID = "decode-meet-transcript-pill-dock";
   var STYLE_ID = "decode-meet-transcript-pill-style";
+  var MIN_KEY = "decodeMeetPillMinimized";
+  var IDLE_STATUS = "Les sous-titres de cet appel partent vers le call.";
   var hiddenUris = new Set();
+
+  function readMinimized() {
+    try {
+      return window.sessionStorage.getItem(MIN_KEY) === "1";
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function writeMinimized(on) {
+    try {
+      if (on) window.sessionStorage.setItem(MIN_KEY, "1");
+      else window.sessionStorage.removeItem(MIN_KEY);
+    } catch (err) {
+      /* sessionStorage indisponible : l'état réduit reste pour cette passe */
+    }
+  }
 
   function ensureStyles() {
     if (document.getElementById(STYLE_ID)) return;
@@ -17,6 +37,7 @@
       "#" + ROOT_ID + " button:hover:not(:disabled){filter:brightness(1.08)}",
       "#" + ROOT_ID + " button:disabled{opacity:0.65;cursor:default}",
       "#" + ROOT_ID + " button:focus-visible{outline:2px solid currentColor;outline-offset:2px}",
+      "#" + ROOT_ID + ":focus-visible{outline:2px solid currentColor;outline-offset:2px}",
     ].join("");
     document.documentElement.appendChild(style);
   }
@@ -24,15 +45,39 @@
   function removePill() {
     var node = document.getElementById(ROOT_ID);
     if (node) node.remove();
+    var dock = document.getElementById(DOCK_ID);
+    if (dock) dock.remove();
+  }
+
+  function refreshCaptionHint() {
+    var pill = document.getElementById(ROOT_ID);
+    if (!pill || pill.getAttribute("data-hold") === "1") return;
+    if (pill.getAttribute("data-meeting-state")) return;
+    var sub = pill.querySelector("[data-testid='meet-transcript-pill-status']");
+    var cta = pill.querySelector("[data-testid='meet-transcript-pill-cta']");
+    if (!sub || !cta) return;
+    if (cta.textContent === "Envoi\u2026") return;
+    var mode = decodeMeetCaptions.captionsMode(document);
+    if (mode === "off") {
+      sub.textContent = decodeMeetCaptions.CAPTIONS_OFF_MESSAGE;
+      return;
+    }
+    if (mode === "on" && sub.textContent === decodeMeetCaptions.CAPTIONS_OFF_MESSAGE) {
+      sub.textContent = IDLE_STATUS;
+    }
   }
 
   function renderPill(meetUri) {
     if (document.getElementById(ROOT_ID)) return;
     ensureStyles();
+    var staleDock = document.getElementById(DOCK_ID);
+    if (staleDock) staleDock.remove();
     var root = document.createElement("div");
     root.id = ROOT_ID;
+    root.tabIndex = -1;
     root.setAttribute("data-testid", "meet-transcript-pill");
     root.setAttribute("data-meet-uri", meetUri);
+    root.setAttribute("data-minimized", "0");
     root.style.cssText = [
       "position:fixed",
       "left:50%",
@@ -52,6 +97,14 @@
       "box-shadow:0 8px 24px rgba(0,0,0,0.35)",
     ].join(";");
 
+    var dock = document.createElement("div");
+    dock.id = DOCK_ID;
+    dock.hidden = true;
+    dock.setAttribute("data-testid", "meet-transcript-pill-dock");
+    dock.setAttribute("aria-hidden", "true");
+    dock.style.cssText =
+      "position:fixed;left:12px;bottom:0;width:280px;height:24px;z-index:2147483646;pointer-events:auto";
+
     var mark = document.createElement("span");
     mark.textContent = "_d";
     mark.style.cssText =
@@ -63,7 +116,7 @@
     title.textContent = "Notes Yamada";
     title.style.fontWeight = "600";
     var sub = document.createElement("div");
-    sub.textContent = "Les sous-titres de cet appel partent vers le call.";
+    sub.textContent = IDLE_STATUS;
     sub.style.cssText = "font-size:12px;opacity:0.8;margin-top:2px";
     sub.setAttribute("data-testid", "meet-transcript-pill-status");
     sub.setAttribute("aria-live", "polite");
@@ -76,15 +129,6 @@
     cta.setAttribute("data-testid", "meet-transcript-pill-cta");
     cta.style.cssText =
       "border:none;border-radius:999px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer;background:#1a73e8;color:#fff";
-
-    var dismiss = document.createElement("button");
-    dismiss.type = "button";
-    dismiss.textContent = "\u00d7";
-    dismiss.title = "Ne plus proposer pour ce Meet";
-    dismiss.setAttribute("aria-label", "Ne plus proposer pour ce Meet");
-    dismiss.setAttribute("data-testid", "meet-transcript-pill-dismiss");
-    dismiss.style.cssText =
-      "width:32px;height:32px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:transparent;color:#fff;cursor:pointer;font-size:18px";
 
     var pauseBtn = document.createElement("button");
     pauseBtn.type = "button";
@@ -103,17 +147,76 @@
     stopBtn.style.cssText =
       "border:none;border-radius:999px;padding:8px 12px;font:inherit;cursor:pointer;background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.25)";
 
+    var reduceBtn = document.createElement("button");
+    reduceBtn.type = "button";
+    reduceBtn.textContent = "Réduire";
+    reduceBtn.setAttribute("aria-expanded", "true");
+    reduceBtn.setAttribute("data-testid", "meet-transcript-pill-minimize");
+    reduceBtn.style.cssText =
+      "border:none;border-radius:999px;padding:8px 12px;font:inherit;cursor:pointer;background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.25)";
+
     var close = document.createElement("button");
     close.type = "button";
-    close.textContent = "Fermer";
+    close.textContent = "\u00d7";
+    close.title = "Fermer";
+    close.setAttribute("aria-label", "Fermer");
     close.setAttribute("data-testid", "meet-transcript-pill-close");
     close.style.cssText =
-      "border:none;background:transparent;color:rgba(255,255,255,0.75);font:inherit;font-size:12px;cursor:pointer";
+      "width:32px;height:32px;border-radius:999px;border:1px solid rgba(255,255,255,0.25);background:transparent;color:#fff;cursor:pointer;font-size:18px";
 
     function setBusy(busy) {
       cta.disabled = busy;
-      dismiss.disabled = busy;
       close.disabled = busy;
+    }
+
+    function placeExpanded() {
+      root.style.left = "50%";
+      root.style.bottom = "24px";
+      root.style.transform = "translateX(-50%)";
+      root.style.pointerEvents = "auto";
+    }
+
+    function placeHidden() {
+      root.style.left = "12px";
+      root.style.bottom = "0";
+      root.style.transform = "translateY(100%)";
+      root.style.pointerEvents = "none";
+    }
+
+    function placePeek() {
+      root.style.left = "12px";
+      root.style.bottom = "0";
+      root.style.transform = "translateY(calc(100% - 36px))";
+      root.style.pointerEvents = "auto";
+    }
+
+    function setPeek(on) {
+      if (root.getAttribute("data-minimized") !== "1") return;
+      root.setAttribute("data-peek", on ? "1" : "0");
+      if (on) placePeek();
+      else placeHidden();
+    }
+
+    function setMinimized(on) {
+      root.setAttribute("data-minimized", on ? "1" : "0");
+      writeMinimized(on);
+      if (on) {
+        reduceBtn.textContent = "Agrandir";
+        reduceBtn.setAttribute("aria-expanded", "false");
+        root.tabIndex = 0;
+        var width = root.offsetWidth || 280;
+        if (width > 420) width = 420;
+        dock.style.width = width + "px";
+        dock.hidden = false;
+        setPeek(false);
+        return;
+      }
+      reduceBtn.textContent = "Réduire";
+      reduceBtn.setAttribute("aria-expanded", "true");
+      root.tabIndex = -1;
+      root.removeAttribute("data-peek");
+      dock.hidden = true;
+      placeExpanded();
     }
 
     var dot = document.createElement("span");
@@ -128,6 +231,18 @@
     crLink.style.cssText = "color:#fff;font:inherit;font-size:13px";
 
     var held = { callId: null, workBase: null };
+
+    function applyCta(spec) {
+      if (!spec) return;
+      cta.hidden = false;
+      cta.disabled = spec.disabled === true;
+      cta.textContent = spec.text;
+    }
+
+    function statusLine(status, fallback) {
+      if (status && status.captionsOff === true) return decodeMeetCaptions.CAPTIONS_OFF_MESSAGE;
+      return fallback;
+    }
 
     function paintCapture(status) {
       if (status && status.callId) held.callId = status.callId;
@@ -178,18 +293,22 @@
           if (decodeMeetCaptions.shouldHoldPill(state)) root.setAttribute("data-hold", "1");
         } else {
           crLink.hidden = true;
-          cta.hidden = false;
+          applyCta(decodeMeetCaptions.pillCtaLabel({ meetingState: state }));
           sub.textContent = terminal.text;
+          if (status && status.captionsOff === true && state === "failed") {
+            sub.textContent = terminal.text + ". " + decodeMeetCaptions.CAPTIONS_OFF_MESSAGE;
+          }
           if (showDot) cta.textContent = "Terminé";
         }
         return;
       }
       crLink.hidden = true;
-      cta.hidden = false;
+      applyCta(decodeMeetCaptions.pillCtaLabel({ meetingState: state || "capturing", capturing: true }));
       dot.hidden = true;
       dot.style.display = "none";
       var label = decodeMeetCaptions.pillCaptureLabel(status);
-      sub.textContent = status && status.paused ? label + " En pause." : label;
+      var running = status && status.paused ? label + " En pause." : label;
+      sub.textContent = statusLine(status, running);
     }
 
     pauseBtn.addEventListener("click", function () {
@@ -217,7 +336,7 @@
     function showFailure(text) {
       sub.textContent = text || decodeWorkUrl.workFailureMessage("server");
       setBusy(false);
-      cta.textContent = "Commencer la transcription";
+      applyCta(decodeMeetCaptions.pillCtaLabel({ meetingState: "failed" }));
     }
 
     async function post(isDismiss) {
@@ -255,7 +374,6 @@
         return;
       }
       var callId = follow.action === "start" ? follow.callId : "";
-      dismiss.disabled = false;
       close.disabled = false;
       if (!callId || !globalThis.decodeMeetCapture) {
         cta.textContent = "C'est not\u00e9";
@@ -281,18 +399,61 @@
       cta.disabled = true;
       pauseBtn.hidden = false;
       stopBtn.hidden = false;
-      sub.textContent = decodeMeetCaptions.pillCaptureLabel({ lineCount: 0, lastSyncAt: null });
+      if (started.captionsOff) {
+        sub.textContent = decodeMeetCaptions.CAPTIONS_OFF_MESSAGE;
+      } else {
+        sub.textContent = decodeMeetCaptions.pillCaptureLabel({ lineCount: 0, lastSyncAt: null });
+      }
     }
 
     cta.addEventListener("click", function () {
       void post(false);
     });
-    dismiss.addEventListener("click", function () {
-      void post(true);
-    });
     close.addEventListener("click", function () {
       hiddenUris.add(meetUri);
       removePill();
+    });
+    reduceBtn.addEventListener("click", function () {
+      setMinimized(root.getAttribute("data-minimized") !== "1");
+    });
+    root.addEventListener("click", function (event) {
+      if (root.getAttribute("data-minimized") !== "1") return;
+      var button = event.target && event.target.closest ? event.target.closest("button") : null;
+      if (button) return;
+      setMinimized(false);
+    });
+    root.addEventListener("keydown", function (event) {
+      if (root.getAttribute("data-minimized") !== "1") return;
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target !== root) return;
+      event.preventDefault();
+      setMinimized(false);
+    });
+    root.addEventListener("focusin", function () {
+      setPeek(true);
+    });
+    root.addEventListener("focusout", function (event) {
+      var next = event.relatedTarget;
+      if (next && (next === root || root.contains(next))) return;
+      setPeek(false);
+    });
+    function pointerStillOnPill(event) {
+      var next = event.relatedTarget;
+      return Boolean(next && (next === dock || next === root || root.contains(next)));
+    }
+    dock.addEventListener("mouseenter", function () {
+      setPeek(true);
+    });
+    dock.addEventListener("mouseleave", function (event) {
+      if (pointerStillOnPill(event)) return;
+      setPeek(false);
+    });
+    root.addEventListener("mouseenter", function () {
+      setPeek(true);
+    });
+    root.addEventListener("mouseleave", function (event) {
+      if (pointerStillOnPill(event)) return;
+      setPeek(false);
     });
 
     root.appendChild(dot);
@@ -302,9 +463,12 @@
     root.appendChild(crLink);
     root.appendChild(pauseBtn);
     root.appendChild(stopBtn);
-    root.appendChild(dismiss);
+    root.appendChild(reduceBtn);
     root.appendChild(close);
+    document.documentElement.appendChild(dock);
     document.documentElement.appendChild(root);
+    if (readMinimized()) setMinimized(true);
+    refreshCaptionHint();
   }
 
   function sync() {
@@ -320,7 +484,10 @@
       removePill();
       return;
     }
-    if (existing && existing.getAttribute("data-meet-uri") === meetUri) return;
+    if (existing && existing.getAttribute("data-meet-uri") === meetUri) {
+      refreshCaptionHint();
+      return;
+    }
     removePill();
     renderPill(meetUri);
   }

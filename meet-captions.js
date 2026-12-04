@@ -16,6 +16,7 @@
       meetingState: active ? active.meetingState : null,
       callId: active ? active.callId : null,
       workBase: active ? active.workBase : null,
+      captionsOff: active ? active.captionsOff === true : false,
     };
   }
 
@@ -57,6 +58,14 @@
     });
   }
 
+  function noteCaptions() {
+    if (!active || typeof core.captionsAreOff !== "function") return;
+    var off = core.captionsAreOff(document) === true;
+    if (active.captionsOff === off) return;
+    active.captionsOff = off;
+    emitStatus(active.queue);
+  }
+
   function watchRoot() {
     if (!active) return;
     var root = core.findCaptionRoot(document);
@@ -92,8 +101,10 @@
       observer: null,
       timer: null,
       onStatus: opts.onStatus,
+      captionsOff: false,
     };
     watchRoot();
+    noteCaptions();
     send({ type: "decode-work-get-base" }).then(function (result) {
       if (active && result && result.base) active.workBase = result.base;
     });
@@ -105,6 +116,7 @@
       if (!active || active.ended) return;
       if (!active.root) watchRoot();
       else publishVisible();
+      noteCaptions();
     }, 2000);
     active.stateTimer = setInterval(function () {
       if (!active || active.ended) return;
@@ -122,7 +134,7 @@
         paused: active.paused === true,
       });
     }, 60000);
-    return { ok: true, captions: captions };
+    return { ok: true, captions: captions, captionsOff: active.captionsOff === true };
   }
 
   function setPaused(paused) {

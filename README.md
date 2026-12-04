@@ -1,6 +1,6 @@
 # decode-work Chrome extension
 
-Extension Chrome (Manifest V3, v0.3.1) pour [decode-work.fr](https://decode-work.fr) :
+Extension Chrome (Manifest V3, v0.3.2) pour [decode-work.fr](https://decode-work.fr) :
 
 1. **Clipper** : envoyer l'onglet courant vers decode-work
 2. **Pastille Meet** : sur Google Meet, signaler le Meet à Yamada
@@ -56,11 +56,11 @@ Tuto in-app : [Extension Chrome](https://decode-work.fr/settings/chrome-extensio
 
 Sur une conférence (`meet.google.com/xxx-xxxx-xxx` ou `/lookup/…`) :
 
-- **Commencer la transcription** : envoie `{ meetUri, source: "extension", dismiss: false }` à `POST /api/v1/os/calls/meet-offer`
-- **×** : même appel avec `dismiss: true` (ne plus proposer ce Meet)
-- **Fermer** : cache la pastille pour cet onglet, jusqu'au rechargement de la page
+- **Commencer la transcription** : envoie `{ meetUri, source: "extension", dismiss: false }` à `POST /api/v1/os/calls/meet-offer`. Pendant la capture le bouton affiche **Capture en cours**. Après une interruption ou un échec, il affiche **Relancer la capture**.
+- **Réduire** : glisse la pastille hors de l'écran, en bas à gauche. Une bande de 24 px à gauche la fait réapparaître. Un clic, ou Entrée au clavier, la remet en place. L'état réduit est gardé pour l'onglet. La capture continue.
+- **×** (aria-label Fermer) : cache la pastille pour cet onglet, jusqu'au rechargement de la page
 
-Après un consentement visible, l'extension active les sous-titres Meet (Activer les sous-titres / Turn on captions) s'ils ne le sont pas déjà, puis lit la région Sous-titres.
+Après un consentement visible, l'extension active les sous-titres Meet (Activer les sous-titres / Turn on captions) s'ils ne le sont pas déjà, puis lit la région Sous-titres. Si le bouton Meet dit que les sous-titres sont éteints, la pastille le dit et indique le geste : CC en bas, ou les trois points puis Sous-titres.
 
 Messages possibles sur la pastille :
 

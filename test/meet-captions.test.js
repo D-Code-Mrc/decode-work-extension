@@ -195,7 +195,7 @@ test("permissions minimales : storage déjà là, pas de micro ni tabCapture", (
   assert.match(content, /pagehide/);
   assert.equal(content.includes("\u2014"), false);
   assert.equal(content.includes("\u2013"), false);
-  assert.equal(manifest.version, "0.3.1");
+  assert.equal(manifest.version, "0.3.2");
   var pill = fs.readFileSync(path.join(rootDir, "meet-pill.js"), "utf8");
   assert.equal(pill.includes("Yamada pourra utiliser la transcription de ce Meet"), false);
   assert.match(pill, /isInsideMeetCall/);
@@ -347,7 +347,48 @@ test("blocked n'arme pas, et la synchro ignore une réponse plus ancienne", () =
   assert.equal(core.crCallHref("https://decode-work.fr/", "call-1"), "https://decode-work.fr/calls/call-1");
   assert.equal(core.shouldHoldPill("transcript_ready"), true);
   assert.equal(core.shouldHoldPill("capturing"), false);
-  assert.equal(core.CAPTIONS_ARM_HINT, "Allume les sous-titres (CC) dans Meet pour commencer.");
+  assert.equal(
+    core.CAPTIONS_OFF_MESSAGE,
+    "Sous-titres éteints. Dans Meet, clique sur CC en bas, ou sur les trois points puis Sous-titres.",
+  );
+  assert.equal(
+    core.CAPTIONS_ARM_HINT,
+    "Bouton des sous-titres introuvable. Dans Meet, clique sur CC en bas, ou sur les trois points puis Sous-titres.",
+  );
+  assert.match(core.CAPTIONS_ARM_HINT, /CC/);
+  assert.match(core.CAPTIONS_ARM_HINT, /trois points puis Sous-titres/);
+  assert.deepEqual(core.pillCtaLabel({ meetingState: "capturing" }), {
+    text: "Capture en cours",
+    disabled: true,
+  });
+  assert.deepEqual(core.pillCtaLabel({ capturing: true }), {
+    text: "Capture en cours",
+    disabled: true,
+  });
+  assert.deepEqual(core.pillCtaLabel({ meetingState: "failed" }), {
+    text: "Relancer la capture",
+    disabled: false,
+  });
+  assert.deepEqual(core.pillCtaLabel({ meetingState: "finishing" }), {
+    text: "Clôture en cours",
+    disabled: true,
+  });
+  assert.equal(core.pillCtaLabel({ meetingState: "transcript_ready" }), null);
+  var offDoc = {
+    querySelectorAll: function () {
+      return [{ getAttribute: function () { return "Activer les sous-titres"; } }];
+    },
+    querySelector: function () { return null; },
+  };
+  var onDoc = {
+    querySelectorAll: function () {
+      return [{ getAttribute: function () { return "Désactiver les sous-titres"; } }];
+    },
+    querySelector: function () { return null; },
+  };
+  assert.equal(core.captionsAreOff(offDoc), true);
+  assert.equal(core.captionsAreOff(onDoc), false);
+  assert.equal(core.captionsAreOff({ querySelectorAll: function () { return []; }, querySelector: function () { return null; } }), false);
   var fs = require("node:fs");
   var path = require("node:path");
   var pill = fs.readFileSync(path.join(__dirname, "..", "meet-pill.js"), "utf8");

@@ -212,7 +212,7 @@ test("le manifeste garde prod et localhost, sans accorder tout vercel.app", () =
   const background = fs.readFileSync(path.join(root, "background.js"), "utf8");
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
 
-  assert.equal(manifest.version, "0.3.1");
+  assert.equal(manifest.version, "0.3.2");
   assert.equal(pkg.version, manifest.version);
   assert.deepEqual(manifest.optional_host_permissions, [url.OPTIONAL_PREVIEW_HOST_PATTERN]);
   assert.equal(manifest.host_permissions.includes("https://*.vercel.app/*"), false);

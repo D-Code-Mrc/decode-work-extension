@@ -7,7 +7,10 @@ var MEET_CAPTION_CHUNK_SIZE = 4;
 var CAPTION_SEEN_MS = 30000;
 var PUBLISH_GAP_MS = 500;
 var STATE_POLL_MS = 15000;
-var CAPTIONS_ARM_HINT = "Allume les sous-titres (CC) dans Meet pour commencer.";
+var CAPTIONS_OFF_MESSAGE =
+  "Sous-titres éteints. Dans Meet, clique sur CC en bas, ou sur les trois points puis Sous-titres.";
+var CAPTIONS_ARM_HINT =
+  "Bouton des sous-titres introuvable. Dans Meet, clique sur CC en bas, ou sur les trois points puis Sous-titres.";
 var MEET_CAPTION_PERMISSIONS = ["activeTab", "scripting", "storage", "cookies"];
 var MEET_CAPTION_HOSTS = [
   "https://decode-work.fr/*",
@@ -379,6 +382,17 @@ function pillCaptureLabel(input) {
   return "Capture en cours. " + count + " " + noun + ". Dernière synchro " + sync + "." + offline;
 }
 
+function pillCtaLabel(input) {
+  var state = input && typeof input.meetingState === "string" ? input.meetingState : "";
+  if (state === "failed") return { text: "Relancer la capture", disabled: false };
+  if (state === "finishing") return { text: "Clôture en cours", disabled: true };
+  if (state === "cr_ready" || state === "transcript_ready") return null;
+  if ((input && input.capturing === true) || state === "capturing") {
+    return { text: "Capture en cours", disabled: true };
+  }
+  return null;
+}
+
 function pillMeetingLabel(meetingState) {
   if (meetingState === "cr_ready" || meetingState === "transcript_ready") {
     return { dot: "done", text: "Terminé, ouvrir le CR" };
@@ -517,6 +531,19 @@ function captionsAlreadyOn(button) {
   return label.indexOf("désactiver") >= 0 || label.indexOf("turn off") >= 0 || label.indexOf("disable") >= 0;
 }
 
+/** "off" si le bouton Meet dit de les allumer, "on" s'ils tournent, "unknown" si le bouton manque. */
+function captionsMode(doc) {
+  var button = findCaptionToggle(doc);
+  if (!button) return "unknown";
+  if (captionsAlreadyOn(button)) return "on";
+  return "off";
+}
+
+/** Vrai seulement si le bouton Meet dit que les sous-titres sont à allumer. */
+function captionsAreOff(doc) {
+  return captionsMode(doc) === "off";
+}
+
 /** N'allume les sous-titres que si le consentement visible a été donné. */
 function armCaptions(doc, consent) {
   if (consent !== true) return { ok: false, reason: "consent", clicked: false };
@@ -533,6 +560,7 @@ var decodeMeetCaptions = {
   PUBLISH_GAP_MS: PUBLISH_GAP_MS,
   STATE_POLL_MS: STATE_POLL_MS,
   CAPTIONS_ARM_HINT: CAPTIONS_ARM_HINT,
+  CAPTIONS_OFF_MESSAGE: CAPTIONS_OFF_MESSAGE,
   PERMISSIONS: MEET_CAPTION_PERMISSIONS,
   HOSTS: MEET_CAPTION_HOSTS,
   captionLineKey: captionLineKey,
@@ -550,6 +578,7 @@ var decodeMeetCaptions = {
   queueForStorage: queueForStorage,
   queueFromStorage: queueFromStorage,
   pillCaptureLabel: pillCaptureLabel,
+  pillCtaLabel: pillCtaLabel,
   pillMeetingLabel: pillMeetingLabel,
   shouldEndCapture: shouldEndCapture,
   readVisibleCaptions: readVisibleCaptions,
@@ -558,6 +587,8 @@ var decodeMeetCaptions = {
   meetCodeInUrl: meetCodeInUrl,
   nextBackoffMs: nextBackoffMs,
   armCaptions: armCaptions,
+  captionsMode: captionsMode,
+  captionsAreOff: captionsAreOff,
   shouldPublishVisible: shouldPublishVisible,
   isStaleSync: isStaleSync,
   offerPillAction: offerPillAction,
